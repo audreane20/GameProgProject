@@ -524,6 +524,7 @@ public class MonsterAI : MonoBehaviour
     {
         isStunned = true;
         stunTimer = duration;
+        agent.isStopped = true;
     }
 
     private void ContinueStunned()
