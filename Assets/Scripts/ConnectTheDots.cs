@@ -1,0 +1,175 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+using System.Collections;
+
+public class ConnectTheDots : MonoBehaviour,
+    IPointerDownHandler, IDragHandler, IPointerUpHandler
+{
+    [SerializeField] private Color lineColor = Color.white;
+    [SerializeField] private float lineWidth = 5f;
+    [SerializeField] private UnityEvent onSolved = new UnityEvent();
+    [SerializeField] private GameObject solvedPopup;
+    [SerializeField] private float popupDuration = 2f;
+    [SerializeField] private UnityEvent onHudClosed = new UnityEvent();
+
+    private readonly List<RectTransform> dots = new List<RectTransform>();
+    private readonly List<RectTransform> lines = new List<RectTransform>();
+
+    private RectTransform panel;
+    private int nextDot;
+    private bool drawing;
+    private bool solved;
+
+    private void Awake()
+    {
+        panel = (RectTransform)transform;
+
+        // Look up the dots by number, regardless of their Hierarchy order.
+        for (int number = 1; number <= 17; number++)
+        {
+            RectTransform dot = transform.Find("Dot" + number) as RectTransform;
+
+            if (dot == null)
+            {
+                Debug.LogError($"Could not find Dot{number} under {name}.", this);
+                return;
+            }
+
+            dots.Add(dot);
+        }
+    }
+
+    public void OnPointerDown(PointerEventData eventData)
+    {
+        if (solved || drawing || dots.Count != 17 ||
+            eventData.button != PointerEventData.InputButton.Left)
+            return;
+
+        if (!IsOverDot(dots[0], eventData))
+            return;
+
+        drawing = true;
+        nextDot = 1; // List index 1 is Dot2.
+        CreateLine();
+        UpdateLine(DotCenter(dots[0]), DotCenter(dots[0]));
+    }
+
+    public void OnDrag(PointerEventData eventData)
+    {
+        if (!drawing || eventData.button != PointerEventData.InputButton.Left)
+            return;
+
+        Vector2 start = DotCenter(dots[nextDot - 1]);
+
+        if (!IsOverDot(dots[nextDot], eventData))
+        {
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                panel, eventData.position, eventData.pressEventCamera,
+                out Vector2 cursor);
+
+            UpdateLine(start, cursor);
+            return;
+        }
+
+        // Snap this segment to the center of the correct dot.
+        Vector2 end = DotCenter(dots[nextDot]);
+        UpdateLine(start, end);
+        nextDot++;
+
+        if (nextDot == dots.Count)
+        {
+            solved = true;
+            drawing = false;
+            StartCoroutine(ShowSolvedPopup());
+            return;
+        }
+
+        // The previous segment stays in place. Start a new one here.
+        CreateLine();
+        UpdateLine(end, end);
+    }
+
+    private IEnumerator ShowSolvedPopup()
+    {
+        solvedPopup.SetActive(true);
+        onSolved.Invoke();
+
+        yield return new WaitForSecondsRealtime(popupDuration);
+
+        solvedPopup.SetActive(false);
+        gameObject.SetActive(false);
+        onHudClosed.Invoke();
+    }
+
+    public void OnPointerUp(PointerEventData eventData)
+    {
+        if (eventData.button == PointerEventData.InputButton.Left)
+            ClearUnfinishedAttempt();
+    }
+
+    private void OnDisable()
+    {
+        ClearUnfinishedAttempt();
+    }
+
+    private void ClearUnfinishedAttempt()
+    {
+        if (!drawing)
+            return;
+
+        drawing = false;
+
+        foreach (RectTransform line in lines)
+            Destroy(line.gameObject);
+
+        lines.Clear();
+    }
+
+    private bool IsOverDot(RectTransform dot, PointerEventData eventData)
+    {
+        RectTransformUtility.ScreenPointToLocalPointInRectangle(
+            dot, eventData.position, eventData.pressEventCamera, out Vector2 point);
+
+        float radius = dot.rect.width * 0.5f;
+        return Vector2.Distance(point, dot.rect.center) <= radius;
+    }
+
+    private Vector2 DotCenter(RectTransform dot)
+    {
+        return panel.InverseTransformPoint(dot.TransformPoint(dot.rect.center));
+    }
+
+    private void CreateLine()
+    {
+        GameObject lineObject = new GameObject(
+            "Puzzle Line", typeof(RectTransform), typeof(Image));
+
+        RectTransform line = (RectTransform)lineObject.transform;
+        line.SetParent(panel, false);
+        line.anchorMin = line.anchorMax = panel.pivot;
+        line.pivot = new Vector2(0f, 0.5f);
+
+        // Draw above the background and behind the numbered dots.
+        line.SetSiblingIndex(dots[0].GetSiblingIndex());
+
+        Image image = lineObject.GetComponent<Image>();
+        image.color = lineColor;
+        image.raycastTarget = false;
+
+        lines.Add(line);
+    }
+
+    private void UpdateLine(Vector2 start, Vector2 end)
+    {
+        RectTransform line = lines[lines.Count - 1];
+        Vector2 direction = end - start;
+
+        line.anchoredPosition = start;
+        line.sizeDelta = new Vector2(direction.magnitude, lineWidth);
+        float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
+        line.localRotation = Quaternion.Euler(0f, 0f, angle);
+    }
+}
