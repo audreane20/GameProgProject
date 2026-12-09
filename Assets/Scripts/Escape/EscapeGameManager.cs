@@ -1,15 +1,21 @@
 using System.Collections;
-
 using TMPro;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-
 public class EscapeGameManager : MonoBehaviour
 {
     public static EscapeGameManager Instance { get; private set; }
+
+    [Header("Story Opening")]
+    [SerializeField] private HospitalConversation hospitalConversation;
+    [SerializeField] private GameObject motherObject;
+    [SerializeField] private GameObject nurseObject;
+    [SerializeField] private PauseMenu pauseMenu;
+
     [Header("Key")]
     [SerializeField] private KeyPickup key;
     [SerializeField] private Transform[] keySpawnPoints;
@@ -20,13 +26,18 @@ public class EscapeGameManager : MonoBehaviour
 
     [Header("Audio")]
     [SerializeField] private AudioClip ambience;
-    [SerializeField, Range(0f, 1f)] private float ambienceVolume = 0.35f;
+
+    [SerializeField, Range(0f, 1f)]
+    private float ambienceVolume = 0.35f;
+
     [SerializeField] private AudioClip keyPickupSound;
     [SerializeField] private AudioClip doorLockedSound;
     [SerializeField] private AudioClip doorOpenSound;
     [SerializeField] private AudioClip footstepSound;
     [SerializeField] private AudioClip[] scarySounds;
-    [SerializeField] private Vector2 scarySoundInterval = new Vector2(18f, 40f);
+
+    [SerializeField]
+    private Vector2 scarySoundInterval = new Vector2(18f, 40f);
 
     [Header("Player")]
     [SerializeField] private bool givePlayerFlashlight = true;
@@ -38,21 +49,41 @@ public class EscapeGameManager : MonoBehaviour
         "It saw you move.",
         "Don't. Move.",
         "It's still hungry...",
-        "When its eyes turn red... freeze.",
+        "When its eyes turn red... freeze."
     };
+
     [SerializeField] private float quoteTime = 3.5f;
 
     public bool HasKey { get; private set; }
     public Transform Player { get; private set; }
     public bool IsOver => escaping || caught;
 
-    private TextMeshProUGUI objectiveText, promptText, messageText;
+    private TextMeshProUGUI objectiveText;
+    private TextMeshProUGUI promptText;
+    private TextMeshProUGUI messageText;
+
     private Image fadeImage;
     private int promptFrame = -1;
     private Coroutine messageRoutine;
     private AudioSource sfx;
+
     private bool escaping;
     private bool caught;
+    private bool openingInProgress = true;
+
+    // Remember the gameplay settings during the opening.
+    private ChildPlayerController openingMovement;
+    private bool movementWasEnabled;
+
+    private MonsterAI openingMonster;
+    private bool monsterWasEnabled;
+
+    private NavMeshAgent openingAgent;
+    private bool agentWasStopped;
+    private bool agentStateSaved;
+
+    private bool pauseWasEnabled;
+    private bool openingStateSaved;
 
     private void Awake()
     {
@@ -61,8 +92,8 @@ public class EscapeGameManager : MonoBehaviour
 
     private void Start()
     {
-        GameObject p = GameObject.FindWithTag("Player");
-        Player = p != null ? p.transform : null;
+        GameObject playerObject = GameObject.FindWithTag("Player");
+        Player = playerObject != null ? playerObject.transform : null;
 
         sfx = gameObject.AddComponent<AudioSource>();
         sfx.playOnAwake = false;
@@ -70,11 +101,10 @@ public class EscapeGameManager : MonoBehaviour
         BuildUI();
         SetUpPlayer();
         PlaceKey();
-        StartAmbience();
-        if (scarySounds != null && scarySounds.Length > 0)
-            StartCoroutine(ScarySoundLoop());
 
-        SetObjective("Find the key to the front door");
+        // The escape objective appears after the story opening.
+        SetObjective("");
+
         StartCoroutine(Intro());
     }
 
@@ -83,16 +113,16 @@ public class EscapeGameManager : MonoBehaviour
         if (messageText != null)
             messageText.enabled = Time.timeScale > 0f;
 
-        // Prompts only stay up while something keeps asking for them.
-
+        // Clear interaction prompts when nothing refreshes them.
         if (promptText != null && promptFrame < Time.frameCount)
             promptText.text = "";
     }
 
-
     public void ShowPrompt(string text)
     {
-        if (IsOver || promptText == null) return;
+        if (openingInProgress || IsOver || promptText == null)
+            return;
+
         promptText.text = text;
         promptFrame = Time.frameCount;
     }
@@ -100,6 +130,7 @@ public class EscapeGameManager : MonoBehaviour
     public void OnKeyPickedUp()
     {
         HasKey = true;
+
         PlaySound(keyPickupSound, 0.9f);
         ShowMessage("You found the key!", 3f);
         SetObjective("Escape through the front door");
@@ -108,97 +139,303 @@ public class EscapeGameManager : MonoBehaviour
     public void OnDoorLocked()
     {
         PlaySound(doorLockedSound, 0.7f);
-        ShowMessage("It's locked. There must be a key somewhere...", 3f);
+
+        ShowMessage(
+            "It's locked. There must be a key somewhere...",
+            3f
+        );
     }
 
     public void OnExitOpened()
     {
-        if (IsOver) return;
+        if (openingInProgress || IsOver)
+            return;
+
         escaping = true;
+
         PlaySound(doorOpenSound, 1f);
         SetObjective("");
+
         StartCoroutine(EscapeSequence());
+    }
+
+    private IEnumerator Intro()
+    {
+        // Keep the scene hidden until its scripts finish starting.
+        SetFade(1f);
+        yield return null;
+
+        SaveAndSuspendOpeningGameplay();
+
+        // Show the mother and nurse during the conversation.
+        SetFade(0f);
+
+        if (hospitalConversation != null)
+        {
+            yield return hospitalConversation.PlayOpening();
+        }
+        else
+        {
+            Debug.LogWarning(
+                "Assign HospitalConversationManager to the " +
+                "Hospital Conversation field on EscapeGameManager."
+            );
+        }
+
+        ShowMessage(
+            "Child: I'm tired... I think I'll close my eyes.",
+            3f
+        );
+
+        yield return new WaitForSeconds(3.5f);
+
+        // The child closes his eyes.
+        for (float t = 0f; t < 2f; t += Time.deltaTime)
+        {
+            SetFade(t / 2f);
+            yield return null;
+        }
+
+        SetFade(1f);
+        ClearMessage();
+
+        // The family is absent from the nightmare.
+        if (motherObject != null)
+            motherObject.SetActive(false);
+
+        if (nurseObject != null)
+            nurseObject.SetActive(false);
+
+        yield return new WaitForSeconds(2f);
+
+        // The nightmare hospital becomes visible.
+        for (float t = 0f; t < 3f; t += Time.deltaTime)
+        {
+            SetFade(1f - t / 3f);
+            yield return null;
+        }
+
+        SetFade(0f);
+
+        RestoreOpeningGameplay();
+        openingInProgress = false;
+
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
+
+        SetObjective("Find the key to the front door");
+
+        // Start the horror audio when the nightmare begins.
+        StartAmbience();
+
+        if (scarySounds != null && scarySounds.Length > 0)
+            StartCoroutine(ScarySoundLoop());
+
+        ShowMessage(
+            "Where did everyone go? Something is wrong...",
+            4f
+        );
+
+        yield return new WaitForSeconds(5f);
+
+        if (IsOver)
+            yield break;
+
+        ShowMessage(
+            "F toggles your flashlight. Find the key and get out.",
+            4f
+        );
+
+        yield return new WaitForSeconds(6f);
+
+        if (!IsOver)
+        {
+            ShowMessage(
+                "Something walks these halls. " +
+                "If its eyes turn red... don't move.",
+                5f
+            );
+        }
+    }
+
+    private void SaveAndSuspendOpeningGameplay()
+    {
+        openingMovement = Player != null
+            ? Player.GetComponent<ChildPlayerController>()
+            : null;
+
+        movementWasEnabled =
+            openingMovement != null && openingMovement.enabled;
+
+        openingMonster = FindFirstObjectByType<MonsterAI>();
+
+        monsterWasEnabled =
+            openingMonster != null && openingMonster.enabled;
+
+        openingAgent = openingMonster != null
+            ? openingMonster.GetComponent<NavMeshAgent>()
+            : null;
+
+        // Stop an existing navigation path as well as the AI script.
+        if (openingAgent != null &&
+            openingAgent.enabled &&
+            openingAgent.isOnNavMesh)
+        {
+            agentWasStopped = openingAgent.isStopped;
+            agentStateSaved = true;
+            openingAgent.isStopped = true;
+        }
+
+        if (pauseMenu == null)
+            pauseMenu = FindFirstObjectByType<PauseMenu>();
+
+        pauseWasEnabled = pauseMenu != null && pauseMenu.enabled;
+        openingStateSaved = true;
+
+        // Disable pause before the conversation changes timeScale.
+        if (pauseMenu != null)
+            pauseMenu.enabled = false;
+
+        if (openingMovement != null)
+            openingMovement.enabled = false;
+
+        if (openingMonster != null)
+            openingMonster.enabled = false;
+    }
+
+    private void RestoreOpeningGameplay()
+    {
+        if (!openingStateSaved)
+            return;
+
+        if (openingMovement != null)
+            openingMovement.enabled = movementWasEnabled;
+
+        if (openingMonster != null)
+            openingMonster.enabled = monsterWasEnabled;
+
+        if (agentStateSaved &&
+            openingAgent != null &&
+            openingAgent.enabled &&
+            openingAgent.isOnNavMesh)
+        {
+            openingAgent.isStopped = agentWasStopped;
+        }
+
+        if (pauseMenu != null)
+            pauseMenu.enabled = pauseWasEnabled;
+
+        openingStateSaved = false;
     }
 
     private void SetUpPlayer()
     {
-        Camera cam = Player != null ? Player.GetComponentInChildren<Camera>() : Camera.main;
+        Camera cam = Player != null
+            ? Player.GetComponentInChildren<Camera>()
+            : Camera.main;
+
         if (cam != null)
         {
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = Color.black;
-            var data = cam.GetUniversalAdditionalCameraData();
-            if (data != null) data.renderPostProcessing = true;
 
-            if (givePlayerFlashlight && cam.GetComponent<Flashlight>() == null)
+            var data = cam.GetUniversalAdditionalCameraData();
+
+            if (data != null)
+                data.renderPostProcessing = true;
+
+            if (givePlayerFlashlight &&
+                cam.GetComponent<Flashlight>() == null)
+            {
                 cam.gameObject.AddComponent<Flashlight>();
+            }
         }
 
         if (Player != null && footstepSound != null)
         {
             var steps = Player.GetComponent<ChildFootsteps>();
-            if (steps == null) steps = Player.gameObject.AddComponent<ChildFootsteps>();
+
+            if (steps == null)
+                steps = Player.gameObject.AddComponent<ChildFootsteps>();
+
             steps.clip = footstepSound;
         }
     }
 
     private void PlaceKey()
     {
-        if (key == null || keySpawnPoints == null || keySpawnPoints.Length == 0) return;
-        Transform spot = keySpawnPoints[Random.Range(0, keySpawnPoints.Length)];
-        key.transform.SetPositionAndRotation(spot.position, spot.rotation);
+        if (key == null ||
+            keySpawnPoints == null ||
+            keySpawnPoints.Length == 0)
+        {
+            return;
+        }
+
+        Transform spot =
+            keySpawnPoints[Random.Range(0, keySpawnPoints.Length)];
+
+        if (spot != null)
+        {
+            key.transform.SetPositionAndRotation(
+                spot.position,
+                spot.rotation
+            );
+        }
     }
 
     private void StartAmbience()
     {
-        if (ambience == null) return;
-        var a = gameObject.AddComponent<AudioSource>();
-        a.clip = ambience;
-        a.loop = true;
-        a.volume = ambienceVolume;
-        a.spatialBlend = 0f;
-        a.Play();
+        if (ambience == null)
+            return;
+
+        AudioSource source = gameObject.AddComponent<AudioSource>();
+        source.clip = ambience;
+        source.loop = true;
+        source.volume = ambienceVolume;
+        source.spatialBlend = 0f;
+        source.Play();
     }
 
     private IEnumerator ScarySoundLoop()
     {
         yield return new WaitForSeconds(Random.Range(8f, 14f));
+
         while (!IsOver)
         {
             if (Player != null)
             {
-                AudioClip clip = scarySounds[Random.Range(0, scarySounds.Length)];
-                Vector2 dir = Random.insideUnitCircle.normalized;
-                // mostly behind the player
-                Vector3 behind = -Player.forward * 0.7f + new Vector3(dir.x, 0f, dir.y) * 0.5f;
-                Vector3 pos = Player.position + behind.normalized * Random.Range(5f, 9f) + Vector3.up * 1.2f;
-                if (clip != null) AudioSource.PlayClipAtPoint(clip, pos, 0.9f);
-            }
-            yield return new WaitForSeconds(Random.Range(scarySoundInterval.x, scarySoundInterval.y));
-        }
-    }
+                AudioClip clip =
+                    scarySounds[Random.Range(0, scarySounds.Length)];
 
-    private IEnumerator Intro()
-    {
-        SetFade(1f);
-        yield return new WaitForSeconds(0.5f);
-        ShowMessage("You wake up alone in the hospital. It's dark... and something is wrong.", 5f);
-        for (float t = 0f; t < 3f; t += Time.deltaTime)
-        {
-            SetFade(1f - t / 3f);
-            yield return null;
+                Vector2 direction = Random.insideUnitCircle.normalized;
+
+                Vector3 behind =
+                    -Player.forward * 0.7f +
+                    new Vector3(direction.x, 0f, direction.y) * 0.5f;
+
+                Vector3 position =
+                    Player.position +
+                    behind.normalized * Random.Range(5f, 9f) +
+                    Vector3.up * 1.2f;
+
+                if (clip != null)
+                    AudioSource.PlayClipAtPoint(clip, position, 0.9f);
+            }
+
+            yield return new WaitForSeconds(
+                Random.Range(
+                    scarySoundInterval.x,
+                    scarySoundInterval.y
+                )
+            );
         }
-        SetFade(0f);
-        yield return new WaitForSeconds(2.5f);
-        ShowMessage("F toggles your flashlight.  Find the key and get out.", 4f);
-        yield return new WaitForSeconds(6f);
-        if (!IsOver)
-            ShowMessage("Something walks these halls.  If its eyes turn red... don't move.", 5f);
     }
 
     public void OnPlayerCaught(MonsterAI monster)
     {
-        if (IsOver) return;
+        if (openingInProgress || IsOver)
+            return;
+
         caught = true;
         StartCoroutine(CaughtSequence(monster));
     }
@@ -206,157 +443,325 @@ public class EscapeGameManager : MonoBehaviour
     private IEnumerator CaughtSequence(MonsterAI monster)
     {
         SetObjective("");
-        if (promptText != null) promptText.text = "";
-        if (messageRoutine != null) StopCoroutine(messageRoutine);
-        if (messageText != null) messageText.text = "";
+
+        if (promptText != null)
+            promptText.text = "";
+
+        ClearMessage();
 
         if (Player != null)
         {
-            var move = Player.GetComponent<ChildPlayerController>();
-            if (move != null) move.enabled = false;
+            var movement = Player.GetComponent<ChildPlayerController>();
+
+            if (movement != null)
+                movement.enabled = false;
+
             var steps = Player.GetComponent<ChildFootsteps>();
-            if (steps != null) steps.enabled = false;
+
+            if (steps != null)
+                steps.enabled = false;
         }
 
-        Camera cam = Player != null ? Player.GetComponentInChildren<Camera>() : Camera.main;
+        Camera cam = Player != null
+            ? Player.GetComponentInChildren<Camera>()
+            : Camera.main;
+
         if (cam != null && monster != null)
         {
-            Transform ct = cam.transform;
-            ct.SetParent(null, true);
+            Transform cameraTransform = cam.transform;
+            cameraTransform.SetParent(null, true);
+
             Vector3 face = monster.FacePoint.position;
-            Vector3 away = ct.position - face;
+            Vector3 away = cameraTransform.position - face;
             away.y = 0f;
-            if (away.sqrMagnitude < 0.01f) away = monster.transform.forward;
-            Vector3 target = face + away.normalized * 0.7f - Vector3.up * 0.05f;
-            Vector3 start = ct.position;
+
+            if (away.sqrMagnitude < 0.01f)
+                away = monster.transform.forward;
+
+            Vector3 target =
+                face + away.normalized * 0.7f - Vector3.up * 0.05f;
+
+            Vector3 start = cameraTransform.position;
+
             for (float t = 0f; t < 1f; t += Time.deltaTime / 0.12f)
             {
-                ct.position = Vector3.Lerp(start, target, t);
-                ct.rotation = Quaternion.LookRotation(face - ct.position);
+                cameraTransform.position = Vector3.Lerp(start, target, t);
+                cameraTransform.rotation =
+                    Quaternion.LookRotation(face - cameraTransform.position);
+
                 yield return null;
             }
+
             for (float t = 0f; t < 1.1f; t += Time.deltaTime)
             {
-                ct.position = target + Random.insideUnitSphere * 0.03f;
-                ct.rotation = Quaternion.LookRotation(monster.FacePoint.position - ct.position);
+                cameraTransform.position =
+                    target + Random.insideUnitSphere * 0.03f;
+
+                cameraTransform.rotation = Quaternion.LookRotation(
+                    monster.FacePoint.position - cameraTransform.position
+                );
+
                 if (fadeImage != null)
-                    fadeImage.color = new Color(0.5f, 0f, 0f, Random.value < 0.5f ? 0.45f : 0f);
+                {
+                    fadeImage.color = new Color(
+                        0.5f, 0f, 0f,
+                        Random.value < 0.5f ? 0.45f : 0f
+                    );
+                }
+
                 yield return null;
             }
         }
-        else yield return new WaitForSeconds(1.2f);
+        else
+        {
+            yield return new WaitForSeconds(1.2f);
+        }
 
         SetFade(1f);
-        if (messageText != null && caughtQuotes.Length > 0)
+
+        if (messageText != null &&
+            caughtQuotes != null &&
+            caughtQuotes.Length > 0)
         {
             messageText.color = new Color(0.75f, 0.05f, 0.05f, 1f);
             messageText.fontSize = 64;
             messageText.alpha = 1f;
-            messageText.text = caughtQuotes[Random.Range(0, caughtQuotes.Length)];
+
+            messageText.text =
+                caughtQuotes[Random.Range(0, caughtQuotes.Length)];
         }
+
         yield return new WaitForSeconds(quoteTime);
-        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+
+        SceneManager.LoadScene(
+            SceneManager.GetActiveScene().buildIndex
+        );
     }
 
     private IEnumerator EscapeSequence()
     {
         ShowMessage("You escaped...", fadeOutTime + 2f);
+
         yield return new WaitForSeconds(0.8f);
+
         for (float t = 0f; t < fadeOutTime; t += Time.deltaTime)
         {
             SetFade(t / fadeOutTime);
             yield return null;
         }
+
         SetFade(1f);
+
         yield return new WaitForSeconds(1f);
 
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
+
         if (Application.CanStreamedLevelBeLoaded(escapeSceneName))
+        {
             SceneManager.LoadScene(escapeSceneName);
+        }
         else
-            Debug.LogWarning($"EscapeGameManager: scene '{escapeSceneName}' isn't in the build settings.");
+        {
+            Debug.LogWarning(
+                $"EscapeGameManager: scene '{escapeSceneName}' " +
+                "isn't in the build settings."
+            );
+        }
     }
 
     private void BuildUI()
     {
-        var canvasGO = new GameObject("EscapeUI", typeof(Canvas), typeof(CanvasScaler));
-        var canvas = canvasGO.GetComponent<Canvas>();
+        var canvasObject = new GameObject(
+            "EscapeUI",
+            typeof(Canvas),
+            typeof(CanvasScaler)
+        );
+
+        Canvas canvas = canvasObject.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
         canvas.sortingOrder = 50;
-        var scaler = canvasGO.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+
+        CanvasScaler scaler =
+            canvasObject.GetComponent<CanvasScaler>();
+
+        scaler.uiScaleMode =
+            CanvasScaler.ScaleMode.ScaleWithScreenSize;
+
         scaler.referenceResolution = new Vector2(1920, 1080);
         scaler.matchWidthOrHeight = 0.5f;
 
-        objectiveText = MakeText(canvas.transform, "Objective", new Vector2(0, 1), new Vector2(40, -100), 34, TextAlignmentOptions.TopLeft, new Vector2(900, 80));
-        objectiveText.color = new Color(0.85f, 0.85f, 0.8f, 0.9f);
-        promptText = MakeText(canvas.transform, "Prompt", new Vector2(0.5f, 0), new Vector2(0, 160), 36, TextAlignmentOptions.Center, new Vector2(1400, 80));
-        messageText = MakeText(canvas.transform, "Message", new Vector2(0.5f, 0.5f), new Vector2(0, -180), 40, TextAlignmentOptions.Center, new Vector2(1600, 140));
-        messageText.color = new Color(0.9f, 0.85f, 0.8f, 1f);
+        objectiveText = MakeText(
+            canvas.transform,
+            "Objective",
+            new Vector2(0f, 1f),
+            new Vector2(40f, -100f),
+            34,
+            TextAlignmentOptions.TopLeft,
+            new Vector2(900f, 80f)
+        );
 
-        var fadeGO = new GameObject("Fade", typeof(RectTransform), typeof(Image));
-        fadeGO.transform.SetParent(canvas.transform, false);
-        var rt = fadeGO.GetComponent<RectTransform>();
-        rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
-        rt.offsetMin = rt.offsetMax = Vector2.zero;
-        fadeImage = fadeGO.GetComponent<Image>();
+        objectiveText.color =
+            new Color(0.85f, 0.85f, 0.8f, 0.9f);
+
+        promptText = MakeText(
+            canvas.transform,
+            "Prompt",
+            new Vector2(0.5f, 0f),
+            new Vector2(0f, 160f),
+            36,
+            TextAlignmentOptions.Center,
+            new Vector2(1400f, 80f)
+        );
+
+        messageText = MakeText(
+            canvas.transform,
+            "Message",
+            new Vector2(0.5f, 0.5f),
+            new Vector2(0f, -180f),
+            40,
+            TextAlignmentOptions.Center,
+            new Vector2(1600f, 140f)
+        );
+
+        messageText.color =
+            new Color(0.9f, 0.85f, 0.8f, 1f);
+
+        var fadeObject = new GameObject(
+            "Fade",
+            typeof(RectTransform),
+            typeof(Image)
+        );
+
+        fadeObject.transform.SetParent(canvas.transform, false);
+
+        RectTransform rect =
+            fadeObject.GetComponent<RectTransform>();
+
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+
+        fadeImage = fadeObject.GetComponent<Image>();
         fadeImage.color = Color.black;
         fadeImage.raycastTarget = false;
-        fadeGO.transform.SetAsFirstSibling();
+
+        // Keep the game's messages readable over the fade.
+        fadeObject.transform.SetAsFirstSibling();
     }
 
-    private static TextMeshProUGUI MakeText(Transform parent, string name, Vector2 anchor, Vector2 pos, float size, TextAlignmentOptions align, Vector2 box)
+    private static TextMeshProUGUI MakeText(
+        Transform parent,
+        string objectName,
+        Vector2 anchor,
+        Vector2 position,
+        float size,
+        TextAlignmentOptions alignment,
+        Vector2 box)
     {
-        var go = new GameObject(name, typeof(RectTransform));
-        go.transform.SetParent(parent, false);
-        var rt = go.GetComponent<RectTransform>();
-        rt.anchorMin = rt.anchorMax = anchor;
-        rt.pivot = anchor;
-        rt.anchoredPosition = pos;
-        rt.sizeDelta = box;
-        var t = go.AddComponent<TextMeshProUGUI>();
-        t.fontSize = size;
-        t.alignment = align;
-        t.raycastTarget = false;
-        t.text = "";
-        return t;
+        var textObject = new GameObject(
+            objectName,
+            typeof(RectTransform)
+        );
+
+        textObject.transform.SetParent(parent, false);
+
+        RectTransform rect =
+            textObject.GetComponent<RectTransform>();
+
+        rect.anchorMin = anchor;
+        rect.anchorMax = anchor;
+        rect.pivot = anchor;
+        rect.anchoredPosition = position;
+        rect.sizeDelta = box;
+
+        TextMeshProUGUI text =
+            textObject.AddComponent<TextMeshProUGUI>();
+
+        text.fontSize = size;
+        text.alignment = alignment;
+        text.raycastTarget = false;
+        text.text = "";
+
+        return text;
     }
 
     private void SetObjective(string text)
     {
         if (objectiveText != null)
-            objectiveText.text = string.IsNullOrEmpty(text) ? "" : "Objective: " + text;
+        {
+            objectiveText.text = string.IsNullOrEmpty(text)
+                ? ""
+                : "Objective: " + text;
+        }
     }
 
     private void ShowMessage(string text, float seconds)
     {
-        if (messageText == null) return;
-        if (messageRoutine != null) StopCoroutine(messageRoutine);
-        messageRoutine = StartCoroutine(MessageRoutine(text, seconds));
+        if (messageText == null)
+            return;
+
+        if (messageRoutine != null)
+            StopCoroutine(messageRoutine);
+
+        messageRoutine = StartCoroutine(
+            MessageRoutine(text, seconds)
+        );
+    }
+
+    private void ClearMessage()
+    {
+        if (messageRoutine != null)
+        {
+            StopCoroutine(messageRoutine);
+            messageRoutine = null;
+        }
+
+        if (messageText != null)
+            messageText.text = "";
     }
 
     private IEnumerator MessageRoutine(string text, float seconds)
     {
         messageText.text = text;
         messageText.alpha = 1f;
+
         yield return new WaitForSeconds(seconds);
+
         for (float t = 0f; t < 1f; t += Time.deltaTime)
         {
             messageText.alpha = 1f - t;
             yield return null;
         }
+
         messageText.text = "";
+        messageRoutine = null;
     }
 
-    private void SetFade(float a)
+    private void SetFade(float alpha)
     {
         if (fadeImage != null)
-            fadeImage.color = new Color(0f, 0f, 0f, a);
+        {
+            fadeImage.color =
+                new Color(0f, 0f, 0f, alpha);
+        }
     }
 
     private void PlaySound(AudioClip clip, float volume)
     {
-        if (clip != null) sfx.PlayOneShot(clip, volume);
+        if (clip != null && sfx != null)
+            sfx.PlayOneShot(clip, volume);
+    }
+
+    private void OnDisable()
+    {
+        RestoreOpeningGameplay();
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+            Instance = null;
     }
 }
