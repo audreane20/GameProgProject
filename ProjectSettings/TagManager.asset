@@ -5,6 +5,9 @@ TagManager:
   serializedVersion: 3
   tags:
   - Enemy
+  - canPickUp
+  - Wall
+  - Floor
   layers:
   - Default
   - TransparentFX
@@ -14,8 +17,8 @@ TagManager:
   - UI
   - Enemy
   - Obstacle
-  - 
-  - 
+  - HoldLayer
+  - MoveableObject
   - 
   - 
   - 

@@ -85,6 +85,9 @@ public class MonsterAI : MonoBehaviour
     private float headWeight, snapTimer, snapAmount, snapTarget, crackTimer, stuckTimer, navRetryTimer;
     private bool stepToggle;
 
+    private float stunTimer;
+    private bool isStunned = false;    
+
     private void Start()
     {
         agent = GetComponent<NavMeshAgent>();
@@ -259,6 +262,10 @@ public class MonsterAI : MonoBehaviour
         UpdateFootsteps();
         UpdateStuck();
         UpdateCracks();
+
+        if (isStunned) {
+            ContinueStunned();
+        }
     }
 
     private void UpdateStuck()
@@ -505,5 +512,30 @@ public class MonsterAI : MonoBehaviour
             steps.PlayOneShot(dragStep, 0.7f);
         else
             steps.PlayOneShot(footstep, running ? 1f : 0.65f);
+    }
+
+    public void InvestigateObject(Vector3 position)
+    {
+        if (state == State.Chase || state == State.Attack) return;
+        lastSeen = position;
+        EnterState(State.Investigate);
+    }
+    public void Stunned(float duration)
+    {
+        isStunned = true;
+        stunTimer = duration;
+        agent.isStopped = true;
+    }
+
+    private void ContinueStunned()
+    {
+        if (!isStunned) return;
+        stunTimer -= Time.deltaTime;
+
+        if (stunTimer > 0f) return;
+        isStunned = false;
+
+        Debug.Log("Monster is no longer stunned. Monster will roam again.");
+        EnterState(State.Roam);        
     }
 }
