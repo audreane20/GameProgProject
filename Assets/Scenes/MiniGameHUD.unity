@@ -509,10 +509,6 @@ PrefabInstance:
       propertyPath: m_Name
       value: ConnectTheDotsPanel
       objectReference: {fileID: 0}
-    - target: {fileID: 6575683897082067474, guid: da5dabaf52678ff489cc136e538773e4, type: 3}
-      propertyPath: m_IsActive
-      value: 0
-      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
@@ -835,34 +831,6 @@ PrefabInstance:
     - target: {fileID: 4765685640334007216, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
       propertyPath: m_Name
       value: WordSearchPanel
-      objectReference: {fileID: 0}
-    - target: {fileID: 4765685640334007216, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
-      propertyPath: m_IsActive
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
-      propertyPath: m_AnchorMax.y
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
-      propertyPath: m_AnchorMin.y
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
-      propertyPath: m_SizeDelta.x
-      value: 64
-      objectReference: {fileID: 0}
-    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
-      propertyPath: m_SizeDelta.y
-      value: 64
-      objectReference: {fileID: 0}
-    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
-      propertyPath: m_AnchoredPosition.x
-      value: 270
-      objectReference: {fileID: 0}
-    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
-      propertyPath: m_AnchoredPosition.y
-      value: -270
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

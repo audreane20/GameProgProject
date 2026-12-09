@@ -15,6 +15,7 @@ public partial class WordleGame : MonoBehaviour
     [SerializeField] private Button letterButton;
     [SerializeField] private TextAsset wordList;
     [SerializeField] private GameObject solvedPopUp;
+    [SerializeField] private GameObject wordDoesNotExistText;
 
     [Header("Hospital events")]
     [SerializeField] private UnityEvent onSolved = new UnityEvent();
@@ -34,7 +35,7 @@ public partial class WordleGame : MonoBehaviour
     private readonly TMP_Text[,] letters = new TMP_Text[Rows, Columns];
     private readonly HashSet<string> validGuesses = new HashSet<string>();
 
-    private Color emptyTileColor;
+    private Color emptyTileColor = Color.white;
     private int answerIndex = -1;
     private int currentRow;
     private string guess = "";
@@ -45,6 +46,19 @@ public partial class WordleGame : MonoBehaviour
 
     private bool CanType => ready && state == RoundState.Playing;
 
+    // Mini-game sound effects.
+    private MiniGameAudioManager audioManager;
+
+    private void Awake()
+    {
+        // Automatically find the audio manager inside the prefab.
+        audioManager = GetComponentInChildren<MiniGameAudioManager>(true);
+
+        // Hide the error message when the game starts.
+        if (wordDoesNotExistText != null)
+            wordDoesNotExistText.SetActive(false);
+    }
+
     private void Start()
     {
         if (wordTile == null || letterButton == null ||
@@ -53,6 +67,7 @@ public partial class WordleGame : MonoBehaviour
             Debug.LogError(
                 "Assign Word Tile, Letter Button, Word List, and Solved Pop Up on WordlePanel.",
                 this);
+
             return;
         }
 
@@ -63,6 +78,7 @@ public partial class WordleGame : MonoBehaviour
             Debug.LogError(
                 "WordTile and LetterButton each need a text child. " +
                 "LetterButton also needs its Target Graphic assigned.", this);
+
             return;
         }
 
@@ -70,6 +86,7 @@ public partial class WordleGame : MonoBehaviour
         BuildBoard();
         BuildKeyboard();
         StartRound();
+
         ready = true;
     }
 
@@ -90,7 +107,9 @@ public partial class WordleGame : MonoBehaviour
     private void BuildBoard()
     {
         Transform grid = wordTile.transform.parent;
-        emptyTileColor = wordTile.color;
+
+        // All unsubmitted tiles have a white background.
+        emptyTileColor = Color.white;
 
         for (int row = 0; row < Rows; row++)
         {
@@ -101,8 +120,15 @@ public partial class WordleGame : MonoBehaviour
                     : Instantiate(wordTile, grid);
 
                 tile.name = $"Tile_{row + 1}_{column + 1}";
+
                 tiles[row, column] = tile;
-                letters[row, column] = tile.GetComponentInChildren<TMP_Text>();
+
+                letters[row, column] =
+                    tile.GetComponentInChildren<TMP_Text>();
+
+                // Default tile appearance.
+                tiles[row, column].color = Color.white;
+                letters[row, column].color = Color.black;
             }
         }
     }
@@ -117,6 +143,7 @@ public partial class WordleGame : MonoBehaviour
         {
             // After a loss, skip the word that was just played.
             int offset = UnityEngine.Random.Range(1, answers.Length);
+
             answerIndex = (answerIndex + offset) % answers.Length;
         }
 
@@ -124,15 +151,21 @@ public partial class WordleGame : MonoBehaviour
         guess = "";
         invalidRow = false;
         state = RoundState.Playing;
+
         solvedPopUp.SetActive(false);
 
+        // Hide the error message when starting a new round.
+        if (wordDoesNotExistText != null)
+            wordDoesNotExistText.SetActive(false);
+
+        // Reset the board to white tiles with black letters.
         for (int row = 0; row < Rows; row++)
         {
             for (int column = 0; column < Columns; column++)
             {
                 tiles[row, column].color = emptyTileColor;
                 letters[row, column].text = "";
-                letters[row, column].color = Color.white;
+                letters[row, column].color = Color.black;
             }
         }
 
@@ -141,10 +174,33 @@ public partial class WordleGame : MonoBehaviour
 
     private void AddLetter(char letter)
     {
-        if (!CanType || guess.Length >= Columns)
+        if (!CanType)
             return;
 
+        // If the previous word was invalid, start a new guess.
+        if (invalidRow)
+        {
+            ClearInvalidWord();
+
+            for (int column = 0; column < Columns; column++)
+            {
+                letters[currentRow, column].text = "";
+            }
+
+            guess = "";
+        }
+
+        if (guess.Length >= Columns)
+            return;
+
+        // Play a click when adding a letter.
+        audioManager?.PlayClick();
+
+        // Display black letters on white tiles while typing.
         letters[currentRow, guess.Length].text = letter.ToString();
+        letters[currentRow, guess.Length].color = Color.black;
+        tiles[currentRow, guess.Length].color = Color.white;
+
         guess += letter;
     }
 
@@ -153,14 +209,32 @@ public partial class WordleGame : MonoBehaviour
         if (!CanType || guess.Length == 0)
             return;
 
+        // Play a click when deleting a letter.
+        audioManager?.PlayClick();
+
+        // Remove the error message and restore tile colors.
         if (invalidRow)
         {
-            SetCurrentRowColor(emptyTileColor);
-            invalidRow = false;
+            ClearInvalidWord();
         }
 
         guess = guess.Substring(0, guess.Length - 1);
+
         letters[currentRow, guess.Length].text = "";
+        letters[currentRow, guess.Length].color = Color.black;
+        tiles[currentRow, guess.Length].color = Color.white;
+    }
+
+    private void ClearInvalidWord()
+    {
+        invalidRow = false;
+
+        // Restore white backgrounds and black letters.
+        SetCurrentRowColor(emptyTileColor);
+
+        // Hide the error message.
+        if (wordDoesNotExistText != null)
+            wordDoesNotExistText.SetActive(false);
     }
 
     private void SubmitGuess()
@@ -168,38 +242,81 @@ public partial class WordleGame : MonoBehaviour
         if (!CanType || guess.Length != Columns)
             return;
 
+        // Reject nonexistent words without using an attempt.
         if (!validGuesses.Contains(guess))
         {
             invalidRow = true;
+
+            // Play the wrong sound.
+            audioManager?.PlayWrongSound();
+
+            // Turn the current row red with white letters.
             SetCurrentRowColor(new Color32(155, 55, 55, 255));
+
+            // Display the error message above the grid.
+            if (wordDoesNotExistText != null)
+                wordDoesNotExistText.SetActive(true);
+
             return;
         }
 
+        // Hide any previous error message.
+        if (wordDoesNotExistText != null)
+            wordDoesNotExistText.SetActive(false);
+
         string target = answers[answerIndex];
+
         ScoreRow(target);
 
         bool correct = guess == target;
+
         currentRow++;
         guess = "";
 
+        // Player guessed the correct word.
         if (correct)
         {
             state = RoundState.Won;
+
+            // Play the puzzle completion sound.
+            audioManager?.PlayPuzzleCompleted();
+
             transitionTime = Time.unscaledTime + 2f;
+
             solvedPopUp.SetActive(true);
+
             onSolved.Invoke();
         }
+
+        // Player failed all six attempts.
         else if (currentRow == Rows)
         {
             state = RoundState.Lost;
+
+            // Play the losing sound before restarting.
+            audioManager?.PlayWrongSound();
+
             transitionTime = Time.unscaledTime + 2f;
+        }
+
+        // Player submitted a valid but incorrect word.
+        else
+        {
+            audioManager?.PlayClick();
         }
     }
 
     private void SetCurrentRowColor(Color color)
     {
         for (int column = 0; column < Columns; column++)
+        {
             tiles[currentRow, column].color = color;
+
+            // Use black letters on white tiles.
+            // Use white letters on colored tiles.
+            letters[currentRow, column].color =
+                color == Color.white ? Color.black : Color.white;
+        }
     }
 
     private void ScoreRow(string target)
@@ -211,9 +328,13 @@ public partial class WordleGame : MonoBehaviour
         for (int i = 0; i < Columns; i++)
         {
             if (guess[i] == target[i])
+            {
                 clues[i] = Clue.Green;
+            }
             else
+            {
                 remaining[target[i] - 'A']++;
+            }
         }
 
         for (int i = 0; i < Columns; i++)
@@ -234,7 +355,13 @@ public partial class WordleGame : MonoBehaviour
                 }
             }
 
+            // Apply the appropriate background color.
             tiles[currentRow, i].color = ColorFor(clues[i]);
+
+            // All submitted letters become white.
+            letters[currentRow, i].color = Color.white;
+
+            // Update the on-screen keyboard.
             UpdateKeyColor(letter, clues[i]);
         }
     }
@@ -246,13 +373,17 @@ public partial class WordleGame : MonoBehaviour
 
         if (state == RoundState.Lost)
         {
+            // Restart with a different word after two seconds.
             StartRound();
         }
         else if (state == RoundState.Won)
         {
             state = RoundState.Closed;
+
             solvedPopUp.SetActive(false);
+
             gameObject.SetActive(false);
+
             onHudClosed.Invoke();
         }
     }
@@ -263,10 +394,13 @@ public partial class WordleGame : MonoBehaviour
         {
             case Clue.Green:
                 return new Color32(55, 125, 65, 255);
+
             case Clue.Yellow:
                 return new Color32(151, 116, 25, 255);
+
             case Clue.Gray:
                 return new Color32(58, 58, 62, 255);
+
             default:
                 return new Color32(105, 108, 113, 255);
         }

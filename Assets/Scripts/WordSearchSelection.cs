@@ -20,8 +20,18 @@ public partial class WordSearchBoard :
     private Color normalColor;
     private int? activePointer;
 
+    // Mini-game sound effects.
+    private MiniGameAudioManager audioManager;
+    private Vector2Int? lastSoundCell;
+
     private static readonly Color DragColor = new Color32(52, 108, 160, 255);
     private static readonly Color FoundColor = new Color32(38, 116, 74, 255);
+
+    private void Awake()
+    {
+        // Automatically find the audio manager inside the prefab.
+        audioManager = GetComponentInChildren<MiniGameAudioManager>(true);
+    }
 
     public void OnPointerDown(PointerEventData eventData)
     {
@@ -37,6 +47,8 @@ public partial class WordSearchBoard :
             normalColor = letterTile.color;
 
         activePointer = eventData.pointerId;
+        lastSoundCell = null;
+
         UpdateSelection(eventData);
     }
 
@@ -55,6 +67,7 @@ public partial class WordSearchBoard :
         UpdateSelection(eventData);
 
         string word = "";
+
         foreach (Image tile in selection)
         {
             int index = tile.transform.GetSiblingIndex();
@@ -70,12 +83,20 @@ public partial class WordSearchBoard :
         }
 
         bool foundNewWord = targetWords.Contains(word) && foundWords.Add(word);
+
         if (foundNewWord)
         {
+            // Play the word found sound unless this is the final word.
+            if (foundWords.Count < targetWords.Count)
+            {
+                audioManager?.PlayWordFound();
+            }
+
             foreach (Image tile in selection)
                 foundTiles.Add(tile);
 
             var lines = new List<string> { "Words to find" };
+
             foreach (string target in targetWords)
                 lines.Add(foundWords.Contains(target) ? $"<s>{target}</s>" : target);
 
@@ -83,6 +104,7 @@ public partial class WordSearchBoard :
         }
 
         ClearSelection();
+        lastSoundCell = null;
 
         if (foundNewWord && foundWords.Count == targetWords.Count)
             StartCoroutine(FinishPuzzle());
@@ -91,7 +113,9 @@ public partial class WordSearchBoard :
     private bool TryGetCell(PointerEventData eventData, out Vector2Int cell)
     {
         cell = default;
+
         GameObject hit = eventData.pointerCurrentRaycast.gameObject;
+
         if (hit == null || letterTile == null)
             return false;
 
@@ -106,10 +130,12 @@ public partial class WordSearchBoard :
             return false;
 
         int index = tile.GetSiblingIndex();
+
         if (index >= Size * Size)
             return false;
 
         cell = new Vector2Int(index % Size, index / Size);
+
         return true;
     }
 
@@ -121,19 +147,33 @@ public partial class WordSearchBoard :
             return;
 
         Vector2Int delta = endCell - startCell;
+
         int width = Mathf.Abs(delta.x);
         int height = Mathf.Abs(delta.y);
 
         if (width != 0 && height != 0 && width != height)
             return;
 
-        var step = new Vector2Int(System.Math.Sign(delta.x), System.Math.Sign(delta.y));
+        // Only play a click when selecting a different valid letter.
+        if (!lastSoundCell.HasValue || lastSoundCell.Value != endCell)
+        {
+            audioManager?.PlayClick();
+            lastSoundCell = endCell;
+        }
+
+        var step = new Vector2Int(
+            System.Math.Sign(delta.x),
+            System.Math.Sign(delta.y));
+
         Transform grid = letterTile.transform.parent;
 
         for (int i = 0; i <= Mathf.Max(width, height); i++)
         {
             Vector2Int cell = startCell + step * i;
-            Image tile = grid.GetChild(cell.y * Size + cell.x).GetComponent<Image>();
+
+            Image tile = grid.GetChild(
+                cell.y * Size + cell.x).GetComponent<Image>();
+
             selection.Add(tile);
             tile.color = DragColor;
         }
@@ -149,6 +189,9 @@ public partial class WordSearchBoard :
 
     private IEnumerator FinishPuzzle()
     {
+        // Play the completion sound once all words are found.
+        audioManager?.PlayPuzzleCompleted();
+
         if (solvedPopUp != null)
             solvedPopUp.SetActive(true);
 
@@ -166,6 +209,7 @@ public partial class WordSearchBoard :
     private void OnDisable()
     {
         activePointer = null;
+        lastSoundCell = null;
         ClearSelection();
     }
 }

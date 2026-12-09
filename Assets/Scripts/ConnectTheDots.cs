@@ -23,9 +23,15 @@ public class ConnectTheDots : MonoBehaviour,
     private bool drawing;
     private bool solved;
 
+    // Mini-game sound effects.
+    private MiniGameAudioManager audioManager;
+
     private void Awake()
     {
         panel = (RectTransform)transform;
+
+        // Automatically find the audio manager inside the prefab.
+        audioManager = GetComponentInChildren<MiniGameAudioManager>(true);
 
         // Look up the dots by number, regardless of their Hierarchy order.
         for (int number = 1; number <= 17; number++)
@@ -52,6 +58,10 @@ public class ConnectTheDots : MonoBehaviour,
             return;
 
         drawing = true;
+
+        // Play a click when selecting the first dot.
+        audioManager?.PlayClick();
+
         nextDot = 1; // List index 1 is Dot2.
         CreateLine();
         UpdateLine(DotCenter(dots[0]), DotCenter(dots[0]));
@@ -79,10 +89,17 @@ public class ConnectTheDots : MonoBehaviour,
         UpdateLine(start, end);
         nextDot++;
 
+        // Play a click for every correctly connected dot.
+        audioManager?.PlayClick();
+
         if (nextDot == dots.Count)
         {
             solved = true;
             drawing = false;
+
+            // Play the puzzle completion sound.
+            audioManager?.PlayPuzzleCompleted();
+
             StartCoroutine(ShowSolvedPopup());
             return;
         }
