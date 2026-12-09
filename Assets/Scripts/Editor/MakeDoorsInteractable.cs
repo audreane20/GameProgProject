@@ -1,0 +1,68 @@
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+public static class MakeDoorsInteractable
+{
+    [MenuItem("Tools/Make All Doors Interactable")]
+    public static void ApplyToOpenScene()
+    {
+        int count = 0;
+        foreach (GameObject go in Object.FindObjectsByType<GameObject>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (go.name.IndexOf("Door-material", System.StringComparison.OrdinalIgnoreCase) < 0)
+                continue;
+
+            bool changed = false;
+            if (go.GetComponent<Collider>() == null)
+            {
+                Undo.AddComponent<BoxCollider>(go);
+                changed = true;
+            }
+
+            if (go.GetComponent<InteractableDoor>() == null)
+            {
+                Undo.AddComponent<InteractableDoor>(go);
+                changed = true;
+            }
+
+            if (changed)
+                count++;
+        }
+
+        if (count > 0)
+            EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
+
+        Debug.Log($"[MakeDoorsInteractable] Updated {count} Door-material object(s) in '{SceneManager.GetActiveScene().name}'.");
+    }
+
+    [MenuItem("Tools/Make All Floors Walkable")]
+    public static void MakeFloorsWalkable()
+    {
+        int count = 0;
+        foreach (GameObject go in Object.FindObjectsByType<GameObject>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            bool isFloor = go.name.IndexOf("Ground", System.StringComparison.OrdinalIgnoreCase) >= 0
+                        || go.name.IndexOf("Floor", System.StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!isFloor)
+                continue;
+
+            MeshFilter mf = go.GetComponent<MeshFilter>();
+            if (mf == null || mf.sharedMesh == null)
+                continue;
+
+            if (go.GetComponent<Collider>() == null)
+            {
+                MeshCollider mc = Undo.AddComponent<MeshCollider>(go);
+                mc.sharedMesh = mf.sharedMesh;
+                count++;
+            }
+        }
+
+        if (count > 0)
+            EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
+
+        Debug.Log($"[MakeFloorsWalkable] Added MeshCollider to {count} floor object(s) in '{SceneManager.GetActiveScene().name}'.");
+    }
+}
