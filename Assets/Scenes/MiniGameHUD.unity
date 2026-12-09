@@ -832,6 +832,34 @@ PrefabInstance:
       propertyPath: m_Name
       value: WordSearchPanel
       objectReference: {fileID: 0}
+    - target: {fileID: 4765685640334007216, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
+      propertyPath: m_AnchorMax.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
+      propertyPath: m_AnchorMin.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
+      propertyPath: m_SizeDelta.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
+      propertyPath: m_SizeDelta.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
+      propertyPath: m_AnchoredPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 9004760168635681999, guid: 998d94f7cf8a4ec48886d4371d01091c, type: 3}
+      propertyPath: m_AnchoredPosition.y
+      value: 0
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
