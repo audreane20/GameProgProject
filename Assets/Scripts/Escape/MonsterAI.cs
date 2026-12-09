@@ -189,6 +189,14 @@ public class MonsterAI : MonoBehaviour
             UpdateEyesAndMusic(false);
             return;
         }
+
+        if (isStunned)
+        {
+            ContinueStunned();
+            SetAnim("Idle");
+            UpdateEyesAndMusic(false);
+            return;
+        }
         
         Vector3 pv = playerCC != null ? playerCC.velocity : Vector3.zero;
         pv.y = 0f;
@@ -262,10 +270,6 @@ public class MonsterAI : MonoBehaviour
         UpdateFootsteps();
         UpdateStuck();
         UpdateCracks();
-
-        if (isStunned) {
-            ContinueStunned();
-        }
     }
 
     private void UpdateStuck()
@@ -522,9 +526,12 @@ public class MonsterAI : MonoBehaviour
     }
     public void Stunned(float duration)
     {
+        if (state == State.Attack) return;
+
         isStunned = true;
         stunTimer = duration;
         agent.isStopped = true;
+        agent.velocity = Vector3.zero;
     }
 
     private void ContinueStunned()
