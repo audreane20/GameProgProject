@@ -46,7 +46,7 @@ public class HospitalConversation : MonoBehaviour
     {
         if (IsTalking)
         {
-            if (Input.GetKeyDown(KeyCode.Return))
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
             {
                 lineIndex++;
 

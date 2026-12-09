@@ -3357,6 +3357,7 @@ MonoBehaviour:
   - It's still hungry...
   - When its eyes turn red... freeze.
   quoteTime: 3.5
+  puzzleAmbienceFactor: 0.1
 --- !u!1 &113850749 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: -6887591552046207204, guid: 6c0e743b271ffe240b02a41086d05af7, type: 3}
@@ -64483,6 +64484,63 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9a0a05f39d654696b1e4a935dc89002d, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::MonsterAI
+--- !u!1001 &4398023003065572979
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 3822916561469766760, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_Name
+      value: PuzzleSystem
+      objectReference: {fileID: 0}
+    - target: {fileID: 6843974341280409613, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6843974341280409613, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6843974341280409613, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6843974341280409613, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 6843974341280409613, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6843974341280409613, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6843974341280409613, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6843974341280409613, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6843974341280409613, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6843974341280409613, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 86a52df781b951249beb1003b7bc2161, type: 3}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -64505,3 +64563,4 @@ SceneRoots:
   - {fileID: 1051522492}
   - {fileID: 333176947}
   - {fileID: 601666906}
+  - {fileID: 4398023003065572979}

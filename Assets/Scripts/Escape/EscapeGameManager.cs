@@ -43,7 +43,8 @@ public class EscapeGameManager : MonoBehaviour
     [SerializeField] private bool givePlayerFlashlight = true;
 
     [Header("Caught by the monster")]
-    [SerializeField] private string[] caughtQuotes =
+    [SerializeField]
+    private string[] caughtQuotes =
     {
         "You can't stop now...",
         "It saw you move.",
@@ -58,6 +59,8 @@ public class EscapeGameManager : MonoBehaviour
     public Transform Player { get; private set; }
     public bool IsOver => escaping || caught;
 
+    public bool CanInteractWithPuzzle => !openingInProgress && !IsOver;
+
     private TextMeshProUGUI objectiveText;
     private TextMeshProUGUI promptText;
     private TextMeshProUGUI messageText;
@@ -66,10 +69,18 @@ public class EscapeGameManager : MonoBehaviour
     private int promptFrame = -1;
     private Coroutine messageRoutine;
     private AudioSource sfx;
+    private AudioSource hospitalAmbience;
+    [SerializeField, Range(0f, 1f)] private float puzzleAmbienceFactor = 0.1f;
+    private static int retryScene = -1;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetRetry() => retryScene = -1;
 
     private bool escaping;
     private bool caught;
     private bool openingInProgress = true;
+    private PuzzleSystem puzzle;
+    private bool waitingForPuzzle;
 
     // Remember the gameplay settings during the opening.
     private ChildPlayerController openingMovement;
@@ -100,16 +111,34 @@ public class EscapeGameManager : MonoBehaviour
 
         BuildUI();
         SetUpPlayer();
-        PlaceKey();
+        puzzle = FindFirstObjectByType<PuzzleSystem>();
+        waitingForPuzzle = puzzle != null && puzzle.isActiveAndEnabled;
+        if (waitingForPuzzle && key != null)
+            key.gameObject.SetActive(false);
+        else
+            PlaceKey();
 
         // The escape objective appears after the story opening.
         SetObjective("");
 
-        StartCoroutine(Intro());
+        bool retry = retryScene >= 0 && retryScene == gameObject.scene.buildIndex;
+        retryScene = -1;
+        StartCoroutine(Intro(retry));
     }
 
     private void LateUpdate()
     {
+        if (hospitalAmbience != null)
+        {
+            float target = puzzle != null && puzzle.IsOpen ? puzzleAmbienceFactor : 1f;
+            hospitalAmbience.volume = Mathf.MoveTowards(hospitalAmbience.volume,
+                ambienceVolume * target, ambienceVolume * 4f * Time.unscaledDeltaTime);
+        }
+
+        // Also works when a prefab is placed without a scene event reference.
+        if (waitingForPuzzle && puzzle != null && puzzle.IsSolved)
+            RevealKey();
+
         if (messageText != null)
             messageText.enabled = Time.timeScale > 0f;
 
@@ -141,7 +170,7 @@ public class EscapeGameManager : MonoBehaviour
         PlaySound(doorLockedSound, 0.7f);
 
         ShowMessage(
-            "It's locked. There must be a key somewhere...",
+            waitingForPuzzle ? "It's locked. Find the glowing Post-it first." : "It's locked. There must be a key somewhere...",
             3f
         );
     }
@@ -159,7 +188,7 @@ public class EscapeGameManager : MonoBehaviour
         StartCoroutine(EscapeSequence());
     }
 
-    private IEnumerator Intro()
+    private IEnumerator Intro(bool retry)
     {
         // Keep the scene hidden until its scripts finish starting.
         SetFade(1f);
@@ -167,37 +196,40 @@ public class EscapeGameManager : MonoBehaviour
 
         SaveAndSuspendOpeningGameplay();
 
-        // Show the mother and nurse during the conversation.
-        SetFade(0f);
+        if (!retry)
+        {
+            // Show the mother and nurse during the conversation.
+            SetFade(0f);
 
-        if (hospitalConversation != null)
-        {
-            yield return hospitalConversation.PlayOpening();
-        }
-        else
-        {
-            Debug.LogWarning(
-                "Assign HospitalConversationManager to the " +
-                "Hospital Conversation field on EscapeGameManager."
+            if (hospitalConversation != null)
+            {
+                yield return hospitalConversation.PlayOpening();
+            }
+            else
+            {
+                Debug.LogWarning(
+                    "Assign HospitalConversationManager to the " +
+                    "Hospital Conversation field on EscapeGameManager."
+                );
+            }
+
+            ShowMessage(
+                "Child: I'm tired... I think I'll close my eyes.",
+                3f
             );
+
+            yield return new WaitForSeconds(3.5f);
+
+            // The child closes his eyes.
+            for (float t = 0f; t < 2f; t += Time.deltaTime)
+            {
+                SetFade(t / 2f);
+                yield return null;
+            }
+
+            SetFade(1f);
+            ClearMessage();
         }
-
-        ShowMessage(
-            "Child: I'm tired... I think I'll close my eyes.",
-            3f
-        );
-
-        yield return new WaitForSeconds(3.5f);
-
-        // The child closes his eyes.
-        for (float t = 0f; t < 2f; t += Time.deltaTime)
-        {
-            SetFade(t / 2f);
-            yield return null;
-        }
-
-        SetFade(1f);
-        ClearMessage();
 
         // The family is absent from the nightmare.
         if (motherObject != null)
@@ -206,30 +238,35 @@ public class EscapeGameManager : MonoBehaviour
         if (nurseObject != null)
             nurseObject.SetActive(false);
 
-        yield return new WaitForSeconds(2f);
-
-        // The nightmare hospital becomes visible.
-        for (float t = 0f; t < 3f; t += Time.deltaTime)
+        if (!retry)
         {
-            SetFade(1f - t / 3f);
-            yield return null;
+            yield return new WaitForSeconds(2f);
+
+            // The nightmare hospital becomes visible.
+            for (float t = 0f; t < 3f; t += Time.deltaTime)
+            {
+                SetFade(1f - t / 3f);
+                yield return null;
+            }
+
         }
 
         SetFade(0f);
-
         RestoreOpeningGameplay();
         openingInProgress = false;
 
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
 
-        SetObjective("Find the key to the front door");
+        SetObjective(waitingForPuzzle ? "Find the glowing Post-it" : "Find the key to the front door");
 
         // Start the horror audio when the nightmare begins.
         StartAmbience();
 
         if (scarySounds != null && scarySounds.Length > 0)
             StartCoroutine(ScarySoundLoop());
+
+        if (retry) yield break;
 
         ShowMessage(
             "Where did everyone go? Something is wrong...",
@@ -242,7 +279,7 @@ public class EscapeGameManager : MonoBehaviour
             yield break;
 
         ShowMessage(
-            "F toggles your flashlight. Find the key and get out.",
+            waitingForPuzzle ? "F toggles your flashlight. Find the glowing Post-it and press E." : "F toggles your flashlight. Find the key and get out.",
             4f
         );
 
@@ -362,6 +399,24 @@ public class EscapeGameManager : MonoBehaviour
         }
     }
 
+    public void RevealKey()
+    {
+        if (!waitingForPuzzle || puzzle == null || !puzzle.IsSolved || HasKey || IsOver)
+            return;
+
+        waitingForPuzzle = false;
+        if (key == null)
+        {
+            Debug.LogError("Assign the hospital key on EscapeGameManager.", this);
+            return;
+        }
+
+        PlaceKey();
+        key.gameObject.SetActive(true);
+        SetObjective("Find the key to the front door");
+        ShowMessage("A key has appeared somewhere in the hospital!", 4f);
+    }
+
     private void PlaceKey()
     {
         if (key == null ||
@@ -389,6 +444,7 @@ public class EscapeGameManager : MonoBehaviour
             return;
 
         AudioSource source = gameObject.AddComponent<AudioSource>();
+        hospitalAmbience = source;
         source.clip = ambience;
         source.loop = true;
         source.volume = ambienceVolume;
@@ -533,6 +589,7 @@ public class EscapeGameManager : MonoBehaviour
 
         yield return new WaitForSeconds(quoteTime);
 
+        retryScene = SceneManager.GetActiveScene().buildIndex;
         SceneManager.LoadScene(
             SceneManager.GetActiveScene().buildIndex
         );
@@ -765,3 +822,5 @@ public class EscapeGameManager : MonoBehaviour
             Instance = null;
     }
 }
+
+
