@@ -1,0 +1,909 @@
+using System;
+using System.Collections;
+using TMPro;
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.UI;
+
+/// <summary>
+/// Camera-only wake-up sequence from a hospital bed:
+/// starts with closed eyes, blinks open with blurry URP DepthOfField vision,
+/// looks around the room (and toward any assigned NPC targets), then finishes.
+/// Not linked to game start automatically — attach to a GameObject or Camera when ready.
+/// </summary>
+public class BedWakeUpIntro : MonoBehaviour
+{
+    [Header("Trigger")]
+    [SerializeField] private bool playOnStart = true;
+
+    [Header("Bed & Camera")]
+    [SerializeField] private Camera targetCamera;
+    [Tooltip("If true, moves the camera onto bedTransform/fallbackBedPosition. Leave false to use where you placed targetCamera in the scene.")]
+    [SerializeField] private bool snapToBed = false;
+    [Tooltip("Leave empty to auto-find 'Bed-material (1)' nearest fallbackBedPosition.")]
+    [SerializeField] private Transform bedTransform;
+    [SerializeField] private string bedObjectName = "Bed-material (1)";
+    [SerializeField] private Vector3 fallbackBedPosition = new Vector3(136.9513f, 158.1999f, 48.6543f);
+    [Tooltip("Camera offset relative to the bed's bounds center (or transform if no Renderer).")]
+    [SerializeField] private Vector3 bedEyeOffset = new Vector3(0f, 0.45f, -0.35f);
+    [Tooltip("Keep the player disabled so only the bed camera runs during the intro.")]
+    [SerializeField] private bool disablePlayer = true;
+    [Tooltip("Re-enable the player right where the camera hopped out of bed once the intro finishes.")]
+    [SerializeField] private bool enablePlayerAfterIntro = true;
+
+    [Header("Eyelids & Blur Timing")]
+    [SerializeField] private float initialBlackWait = 0.6f;
+    [SerializeField] private float firstSquintDuration = 0.9f;
+    [SerializeField] private float blinkCloseDuration = 0.35f;
+    [SerializeField] private float fullOpenDuration = 1.4f;
+    [SerializeField] private float blurClearDuration = 3.5f;
+    [SerializeField] private float startBlurEndDistance = 1.5f;
+    [SerializeField] private float startBlurMaxRadius = 1.5f;
+
+    public enum Speaker
+    {
+        You,
+        Mom,
+        Doctor
+    }
+
+    [Serializable]
+    public struct DialogueLine
+    {
+        public Speaker speaker;
+        [TextArea(2, 4)]
+        public string text;
+    }
+
+    [Header("Looking Around & NPCs")]
+    [Tooltip("Optional NPCs laying in the room. If empty, the camera pans left/right using default angles.")]
+    [SerializeField] private Transform[] npcLookTargets;
+    [SerializeField] private float lookAroundSpeed = 1.6f;
+    [SerializeField] private float lookHoldTime = 1.2f;
+    [SerializeField] private bool allowMouseLook = false;
+    [SerializeField] private float mouseSensitivity = 1.5f;
+
+    [Header("Post-Wake Dialogue")]
+    [SerializeField] private bool playDialogueAfterLookAround = true;
+    [Tooltip("Leave empty to auto-find 'Mom' in the scene (on the right side of the bed).")]
+    [SerializeField] private Transform momTarget;
+    [Tooltip("Leave empty to auto-find 'Doctor' in the scene (on the left side of the bed).")]
+    [SerializeField] private Transform doctorTarget;
+    [SerializeField] private float npcFaceHeight = 1.45f;
+    [SerializeField] private float speakerTurnDuration = 0.65f;
+    [SerializeField] private float typewriterSpeed = 38f;
+    [SerializeField] private DialogueLine[] dialogueLines =
+    {
+        new DialogueLine { speaker = Speaker.Mom, text = "Oh, thank goodness... you're finally awake! You gave us such a scare." },
+        new DialogueLine { speaker = Speaker.You, text = "Mom...? Where am I? My head feels so heavy... what happened?" },
+        new DialogueLine { speaker = Speaker.Mom, text = "You're in the hospital, sweetheart. You were in a short coma, but you're awake now. I'm right here." },
+        new DialogueLine { speaker = Speaker.You, text = "A coma? Why am I even in the hospital? Did something happen to me?" },
+        new DialogueLine { speaker = Speaker.Doctor, text = "Take it easy, buddy. You're safe here. I'm glad to see your eyes open." },
+        new DialogueLine { speaker = Speaker.Doctor, text = "I know this is a lot to take in, but we ran some tests while you were out... We found out that you have cancer." },
+        new DialogueLine { speaker = Speaker.You, text = "...Cancer? What does that mean? Am I going to be okay?" },
+        new DialogueLine { speaker = Speaker.Mom, text = "We're going to get through this together, okay? Just get some rest for now." }
+    };
+
+    [Header("Power Outage Finale")]
+    [SerializeField] private bool playPowerOutageAfterDialogue = true;
+    [SerializeField] private float powerOutageDelay = 0.35f;
+    [SerializeField] private float powerOutageShakeDuration = 1.1f;
+    [SerializeField] private float shakePositionAmount = 0.03f;
+    [SerializeField] private float shakeRotationAmount = 1.8f;
+    [SerializeField] private float blackoutOverlayAlpha = 0.88f;
+    [SerializeField] private AudioClip powerOutSound;
+    [Tooltip("Where the camera hops out of bed relative to its starting bed rotation.")]
+    [SerializeField] private Vector3 jumpOutOffset = new Vector3(0.65f, 0.15f, 0.4f);
+    [SerializeField] private float jumpOutDuration = 0.55f;
+    [SerializeField] private DialogueLine[] postOutageMonologue =
+    {
+        new DialogueLine { speaker = Speaker.You, text = "Huh?! What just happened...?" },
+        new DialogueLine { speaker = Speaker.You, text = "Mom? ...Doctor? Where did they go?!" },
+        new DialogueLine { speaker = Speaker.You, text = "Why is it so dark in here... Maybe the power went out. I should check on the generators." }
+    };
+
+    [Header("Events")]
+    [SerializeField] private UnityEvent onIntroComplete;
+
+    public event Action OnIntroFinished;
+    public bool IsPlaying { get; private set; }
+
+    private Canvas overlayCanvas;
+    private RectTransform topEyelid;
+    private RectTransform bottomEyelid;
+    private Image fadeOverlay;
+
+    private GameObject dialogueBox;
+    private Image speakerPillBg;
+    private Image speakerAccentBar;
+    private TextMeshProUGUI speakerLabel;
+    private TextMeshProUGUI dialogueText;
+    private TextMeshProUGUI continueHint;
+
+    private Volume blurVolume;
+    private DepthOfField depthOfField;
+
+    private Quaternion baseLookRotation;
+    private float yawOffset;
+    private float pitchOffset;
+    private GameObject disabledPlayerObject;
+
+    private void Awake()
+    {
+        if (playOnStart && disablePlayer)
+            DisablePlayerBeforeStart();
+    }
+
+    private void Start()
+    {
+        if (playOnStart)
+            PlayIntro();
+    }
+
+    private void DisablePlayerBeforeStart()
+    {
+        ChildPlayerController playerController = FindFirstObjectByType<ChildPlayerController>(FindObjectsInactive.Include);
+        if (playerController != null)
+        {
+            disabledPlayerObject = playerController.gameObject;
+            if (disabledPlayerObject.activeSelf)
+                disabledPlayerObject.SetActive(false);
+        }
+    }
+
+    public void PlayIntro()
+    {
+        if (IsPlaying)
+            return;
+
+        StartCoroutine(WakeUpRoutine());
+    }
+
+    private IEnumerator WakeUpRoutine()
+    {
+        IsPlaying = true;
+
+        // Ensure the camera and black eyelids are in place immediately so nothing flashes before the intro.
+        if (disablePlayer && disabledPlayerObject == null)
+            DisablePlayerBeforeStart();
+
+        Camera cam = targetCamera != null ? targetCamera : Camera.main;
+        if (cam == null)
+        {
+            // Fallback: find any camera in the scene (even if ChildPlayerController disabled Main Camera).
+            Camera[] cams = FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < cams.Length; i++)
+            {
+                if (cams[i].CompareTag("MainCamera") && (disabledPlayerObject == null || !cams[i].transform.IsChildOf(disabledPlayerObject.transform)))
+                {
+                    cam = cams[i];
+                    break;
+                }
+            }
+            if (cam == null)
+            {
+                GameObject camObj = new GameObject("WakeUpIntroCamera");
+                cam = camObj.AddComponent<Camera>();
+                camObj.tag = "MainCamera";
+            }
+        }
+        cam.gameObject.SetActive(true);
+        cam.enabled = true;
+
+        Transform camTransform = cam.transform;
+        Vector3 forwardFlat;
+        if (snapToBed)
+        {
+            Transform bed = ResolveBedTransform();
+            camTransform.position = GetBedEyePosition(bed);
+            forwardFlat = bed != null ? bed.forward : camTransform.forward;
+        }
+        else
+        {
+            forwardFlat = camTransform.forward;
+        }
+
+        forwardFlat.y = 0f;
+        if (forwardFlat.sqrMagnitude < 0.001f)
+            forwardFlat = Vector3.forward;
+        baseLookRotation = Quaternion.LookRotation(forwardFlat.normalized, Vector3.up);
+        camTransform.rotation = baseLookRotation * Quaternion.Euler(-45f, 0f, 0f);
+
+        CreateEyelidUI();
+        CreateBlurVolume();
+
+        SetEyelids(0f); // 0 = closed, 1 = open
+        SetBlur(1f);    // 1 = blurry, 0 = sharp
+
+        // Wait until any active loading screen finishes hiding, plus a couple of frames for scene-load hitches.
+        while (LoadingScreenManager.Instance != null
+               && (LoadingScreenManager.Instance.IsLoading
+                   || (LoadingScreenManager.Instance.m_LoadingScreenObject != null
+                       && LoadingScreenManager.Instance.m_LoadingScreenObject.activeInHierarchy)))
+        {
+            yield return null;
+        }
+        yield return null;
+        yield return null;
+
+        yield return WaitClamped(initialBlackWait);
+
+        // 1. First squint open (eyes half-open, vision very blurry)
+        yield return AnimateEyelids(0f, 0.35f, firstSquintDuration);
+        yield return WaitClamped(0.25f);
+
+        // 2. Quick blink shut
+        yield return AnimateEyelids(0.35f, 0.05f, blinkCloseDuration);
+
+        // 3. Open eyes fully while blur begins clearing
+        StartCoroutine(AnimateBlur(1f, 0f, blurClearDuration));
+        yield return AnimateEyelids(0.05f, 1f, fullOpenDuration);
+
+        // 4. Slowly lower gaze from ceiling to room level
+        yield return RotateCameraTo(camTransform, baseLookRotation * Quaternion.Euler(-5f, 0f, 0f), 1.4f);
+
+        // 5. Look around the room and notice NPCs laying in the room
+        if (allowMouseLook)
+        {
+            float elapsed = 0f;
+            float totalLookTime = Mathf.Max(3f, (npcLookTargets != null ? npcLookTargets.Length : 2) * (lookHoldTime + 1f));
+            while (elapsed < totalLookTime)
+            {
+                elapsed += Mathf.Min(Time.deltaTime, 0.05f);
+                ApplyMouseLook(camTransform);
+                yield return null;
+            }
+        }
+        else if (npcLookTargets != null && npcLookTargets.Length > 0)
+        {
+            for (int i = 0; i < npcLookTargets.Length; i++)
+            {
+                Transform target = npcLookTargets[i];
+                if (target == null)
+                    continue;
+
+                Vector3 dir = (target.position - camTransform.position).normalized;
+                if (dir.sqrMagnitude > 0.001f)
+                {
+                    Quaternion lookRot = Quaternion.LookRotation(dir, Vector3.up);
+                    yield return RotateCameraTo(camTransform, lookRot, 1f / Mathf.Max(0.1f, lookAroundSpeed));
+                    yield return WaitClamped(lookHoldTime);
+                }
+            }
+        }
+        else
+        {
+            // Default look-around sweep until NPC targets are assigned.
+            yield return RotateCameraTo(camTransform, baseLookRotation * Quaternion.Euler(0f, -45f, 0f), 1.2f);
+            yield return WaitClamped(lookHoldTime);
+            yield return RotateCameraTo(camTransform, baseLookRotation * Quaternion.Euler(0f, 45f, 0f), 1.5f);
+            yield return WaitClamped(lookHoldTime);
+            yield return RotateCameraTo(camTransform, baseLookRotation, 1.0f);
+        }
+
+        if (playDialogueAfterLookAround && dialogueLines != null && dialogueLines.Length > 0)
+            yield return RunDialogueSequence(camTransform);
+
+        if (playPowerOutageAfterDialogue)
+            yield return TriggerPowerOutage(camTransform);
+
+        CleanupEffects();
+
+        if (enablePlayerAfterIntro && disabledPlayerObject != null)
+        {
+            Vector3 spawnPos = camTransform.position;
+            if (Physics.Raycast(spawnPos + Vector3.up * 0.5f, Vector3.down, out RaycastHit hit, 10f, ~0, QueryTriggerInteraction.Ignore))
+                spawnPos = hit.point + Vector3.up * 0.05f;
+
+            disabledPlayerObject.transform.position = spawnPos;
+            disabledPlayerObject.transform.rotation = baseLookRotation;
+            disabledPlayerObject.SetActive(true);
+        }
+
+        IsPlaying = false;
+        onIntroComplete?.Invoke();
+        OnIntroFinished?.Invoke();
+    }
+
+    private Transform ResolveBedTransform()
+    {
+        if (bedTransform != null)
+            return bedTransform;
+
+        GameObject[] allObjects = FindObjectsByType<GameObject>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        Transform best = null;
+        float bestDist = float.MaxValue;
+
+        for (int i = 0; i < allObjects.Length; i++)
+        {
+            GameObject go = allObjects[i];
+            if (!string.Equals(go.name, bedObjectName, StringComparison.Ordinal))
+                continue;
+
+            float posDist = Vector3.SqrMagnitude(go.transform.position - fallbackBedPosition);
+            Renderer rend = go.GetComponentInChildren<Renderer>();
+            float boundsDist = rend != null ? Vector3.SqrMagnitude(rend.bounds.center - fallbackBedPosition) : posDist;
+            float dist = Mathf.Min(posDist, boundsDist);
+
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                best = go.transform;
+            }
+        }
+
+        return best;
+    }
+
+    private Vector3 GetBedEyePosition(Transform bed)
+    {
+        if (bed == null)
+            return fallbackBedPosition + bedEyeOffset;
+
+        Renderer rend = bed.GetComponentInChildren<Renderer>();
+        Vector3 anchor = rend != null ? rend.bounds.center : bed.position;
+        return anchor + bed.TransformDirection(bedEyeOffset);
+    }
+
+    private void ApplyMouseLook(Transform camTransform)
+    {
+        yawOffset = Mathf.Clamp(yawOffset + Input.GetAxis("Mouse X") * mouseSensitivity, -75f, 75f);
+        pitchOffset = Mathf.Clamp(pitchOffset - Input.GetAxis("Mouse Y") * mouseSensitivity, -50f, 35f);
+        camTransform.rotation = baseLookRotation * Quaternion.Euler(pitchOffset, yawOffset, 0f);
+    }
+
+    private IEnumerator WaitClamped(float duration)
+    {
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            elapsed += Mathf.Min(Time.deltaTime, 0.05f);
+            yield return null;
+        }
+    }
+
+    private IEnumerator RotateCameraTo(Transform camTransform, Quaternion targetRot, float duration)
+    {
+        Quaternion startRot = camTransform.rotation;
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            elapsed += Mathf.Min(Time.deltaTime, 0.05f);
+            float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / duration));
+            camTransform.rotation = Quaternion.Slerp(startRot, targetRot, t);
+            yield return null;
+        }
+        camTransform.rotation = targetRot;
+    }
+
+    private IEnumerator RunDialogueSequence(Transform camTransform)
+    {
+        if (momTarget == null)
+        {
+            GameObject momObj = GameObject.Find("Mom");
+            if (momObj != null) momTarget = momObj.transform;
+        }
+        if (doctorTarget == null)
+        {
+            GameObject doctorObj = GameObject.Find("Doctor");
+            if (doctorObj != null) doctorTarget = doctorObj.transform;
+        }
+
+        CreateDialogueUI();
+        dialogueBox.SetActive(true);
+
+        Coroutine turnRoutine = null;
+        for (int i = 0; i < dialogueLines.Length; i++)
+        {
+            DialogueLine line = dialogueLines[i];
+            UpdateSpeakerLabel(line.speaker);
+
+            if (turnRoutine != null)
+                StopCoroutine(turnRoutine);
+            Quaternion targetRot = GetSpeakerLookRotation(camTransform, line.speaker);
+            turnRoutine = StartCoroutine(RotateCameraTo(camTransform, targetRot, speakerTurnDuration));
+
+            yield return TypeAndWaitForLine(line.text);
+        }
+
+        if (turnRoutine != null)
+            StopCoroutine(turnRoutine);
+
+        dialogueBox.SetActive(false);
+    }
+
+    private IEnumerator TriggerPowerOutage(Transform camTransform)
+    {
+        yield return WaitClamped(powerOutageDelay);
+
+        if (powerOutSound != null)
+            AudioSource.PlayClipAtPoint(powerOutSound, camTransform.position);
+
+        Light[] sceneLights = FindObjectsByType<Light>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        float[] originalIntensities = new float[sceneLights.Length];
+        for (int i = 0; i < sceneLights.Length; i++)
+            originalIntensities[i] = sceneLights[i].intensity;
+
+        // Quick power flicker before cutting out completely.
+        SetLightsMultiplier(sceneLights, originalIntensities, 0.15f);
+        yield return WaitClamped(0.08f);
+        SetLightsMultiplier(sceneLights, originalIntensities, 0.75f);
+        yield return WaitClamped(0.07f);
+        SetLightsMultiplier(sceneLights, originalIntensities, 0f);
+
+        RenderSettings.ambientLight = new Color(0.015f, 0.015f, 0.025f, 1f);
+        RenderSettings.ambientIntensity = 0.05f;
+
+        if (fadeOverlay != null)
+        {
+            Color c = fadeOverlay.color;
+            c.a = blackoutOverlayAlpha;
+            fadeOverlay.color = c;
+        }
+
+        // Startled camera shake as the power cuts out.
+        Vector3 basePos = camTransform.position;
+        Quaternion baseRot = camTransform.rotation;
+        float elapsed = 0f;
+        while (elapsed < powerOutageShakeDuration)
+        {
+            elapsed += Mathf.Min(Time.deltaTime, 0.05f);
+            float progress = Mathf.Clamp01(elapsed / powerOutageShakeDuration);
+            float damper = 1f - progress;
+
+            float sx = (Mathf.PerlinNoise(Time.time * 28f, 0f) - 0.5f) * 2f;
+            float sy = (Mathf.PerlinNoise(0f, Time.time * 28f) - 0.5f) * 2f;
+            float sz = (Mathf.PerlinNoise(Time.time * 24f, 10f) - 0.5f) * 2f;
+
+            camTransform.position = basePos + new Vector3(sx, sy, sz) * (shakePositionAmount * damper);
+            camTransform.rotation = baseRot * Quaternion.Euler(
+                sy * shakeRotationAmount * damper,
+                sx * shakeRotationAmount * damper,
+                sz * shakeRotationAmount * 0.8f * damper);
+
+            yield return null;
+        }
+
+        camTransform.position = basePos;
+        camTransform.rotation = baseRot;
+
+        // Make Mom and the Doctor vanish during the blackout.
+        if (momTarget != null)
+            momTarget.gameObject.SetActive(false);
+        if (doctorTarget != null)
+            doctorTarget.gameObject.SetActive(false);
+
+        // Hold briefly in the dark, then ease the overlay back so the dark room is visible.
+        yield return WaitClamped(0.75f);
+        if (fadeOverlay != null)
+        {
+            float fadeElapsed = 0f;
+            float fadeTime = 0.5f;
+            while (fadeElapsed < fadeTime)
+            {
+                fadeElapsed += Mathf.Min(Time.deltaTime, 0.05f);
+                Color c = fadeOverlay.color;
+                c.a = Mathf.Lerp(blackoutOverlayAlpha, 0f, Mathf.Clamp01(fadeElapsed / fadeTime));
+                fadeOverlay.color = c;
+                yield return null;
+            }
+        }
+
+        // Camera jumps out of bed.
+        Vector3 standPos = basePos + baseLookRotation * jumpOutOffset;
+        float hopElapsed = 0f;
+        while (hopElapsed < jumpOutDuration)
+        {
+            hopElapsed += Mathf.Min(Time.deltaTime, 0.05f);
+            float t = Mathf.Clamp01(hopElapsed / jumpOutDuration);
+            float smooth = Mathf.SmoothStep(0f, 1f, t);
+            Vector3 p = Vector3.Lerp(basePos, standPos, smooth);
+            p.y += Mathf.Sin(t * Mathf.PI) * 0.28f;
+            camTransform.position = p;
+            yield return null;
+        }
+        camTransform.position = standPos;
+
+        // Look left and right in panic, then talk to himself.
+        if (postOutageMonologue != null && postOutageMonologue.Length > 0)
+        {
+            CreateDialogueUI();
+            dialogueBox.SetActive(true);
+
+            for (int i = 0; i < postOutageMonologue.Length; i++)
+            {
+                DialogueLine line = postOutageMonologue[i];
+                UpdateSpeakerLabel(line.speaker);
+
+                float yaw = i == 0 ? -35f : (i == 1 ? 38f : 0f);
+                Quaternion lookRot = baseLookRotation * Quaternion.Euler(0f, yaw, 0f);
+                Coroutine turn = StartCoroutine(RotateCameraTo(camTransform, lookRot, 0.45f));
+                yield return TypeAndWaitForLine(line.text);
+                if (turn != null) StopCoroutine(turn);
+            }
+
+            dialogueBox.SetActive(false);
+        }
+    }
+
+    private static void SetLightsMultiplier(Light[] lights, float[] originalIntensities, float multiplier)
+    {
+        for (int i = 0; i < lights.Length; i++)
+        {
+            if (lights[i] != null)
+                lights[i].intensity = originalIntensities[i] * multiplier;
+        }
+    }
+
+    private Quaternion GetSpeakerLookRotation(Transform camTransform, Speaker speaker)
+    {
+        Transform target = null;
+        float fallbackYaw = 0f;
+
+        switch (speaker)
+        {
+            case Speaker.Mom:
+                target = momTarget;
+                fallbackYaw = 35f; // Mom is on the right side of the bed
+                break;
+            case Speaker.Doctor:
+                target = doctorTarget;
+                fallbackYaw = -35f; // Doctor is on the left side of the bed
+                break;
+            case Speaker.You:
+                return baseLookRotation * Quaternion.Euler(-4f, 0f, 0f);
+        }
+
+        if (target != null)
+        {
+            Vector3 lookPoint = target.position + Vector3.up * npcFaceHeight;
+            Vector3 dir = lookPoint - camTransform.position;
+            if (dir.sqrMagnitude > 0.001f)
+                return Quaternion.LookRotation(dir.normalized, Vector3.up);
+        }
+
+        return baseLookRotation * Quaternion.Euler(-4f, fallbackYaw, 0f);
+    }
+
+    private void UpdateSpeakerLabel(Speaker speaker)
+    {
+        if (speakerLabel == null)
+            return;
+
+        Color accent;
+        switch (speaker)
+        {
+            case Speaker.Mom:
+                speakerLabel.text = "Mom";
+                accent = new Color(0.95f, 0.58f, 0.70f, 1f);
+                break;
+            case Speaker.Doctor:
+                speakerLabel.text = "Doctor";
+                accent = new Color(0.48f, 0.80f, 0.98f, 1f);
+                break;
+            default:
+                speakerLabel.text = "You";
+                accent = new Color(0.96f, 0.86f, 0.56f, 1f);
+                break;
+        }
+
+        speakerLabel.color = accent;
+        if (speakerAccentBar != null)
+            speakerAccentBar.color = accent;
+    }
+
+    private IEnumerator TypeAndWaitForLine(string fullText)
+    {
+        dialogueText.text = "";
+        continueHint.enabled = false;
+
+        float charDelay = 1f / Mathf.Max(1f, typewriterSpeed);
+        int visibleChars = 0;
+        float timer = 0f;
+
+        // Wait one frame so the key press from the previous line doesn't skip this one.
+        yield return null;
+
+        while (visibleChars < fullText.Length)
+        {
+            if (AdvancePressed())
+            {
+                dialogueText.text = fullText;
+                visibleChars = fullText.Length;
+                yield return null;
+                break;
+            }
+
+            timer += Mathf.Min(Time.deltaTime, 0.05f);
+            while (timer >= charDelay && visibleChars < fullText.Length)
+            {
+                timer -= charDelay;
+                visibleChars++;
+                dialogueText.text = fullText.Substring(0, visibleChars);
+            }
+
+            yield return null;
+        }
+
+        continueHint.enabled = true;
+        while (!AdvancePressed())
+            yield return null;
+    }
+
+    private static bool AdvancePressed()
+    {
+        return Input.GetKeyDown(KeyCode.Space)
+            || Input.GetKeyDown(KeyCode.Return)
+            || Input.GetKeyDown(KeyCode.KeypadEnter)
+            || Input.GetKeyDown(KeyCode.E)
+            || Input.GetMouseButtonDown(0);
+    }
+
+    private void CreateDialogueUI()
+    {
+        if (dialogueBox != null || overlayCanvas == null)
+            return;
+
+        CanvasScaler scaler = overlayCanvas.gameObject.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 0.5f;
+
+        Sprite roundedPanel = CreateRoundedRectSprite(64, 18);
+        Sprite roundedPill = CreateRoundedRectSprite(48, 14);
+
+        // Outer border frame
+        dialogueBox = new GameObject("DialogueBox");
+        dialogueBox.transform.SetParent(overlayCanvas.transform, false);
+
+        Image borderImg = dialogueBox.AddComponent<Image>();
+        borderImg.sprite = roundedPanel;
+        borderImg.type = Image.Type.Sliced;
+        borderImg.color = new Color(0.42f, 0.50f, 0.65f, 0.50f);
+        borderImg.raycastTarget = false;
+
+        RectTransform boxRt = borderImg.rectTransform;
+        boxRt.anchorMin = new Vector2(0.5f, 0f);
+        boxRt.anchorMax = new Vector2(0.5f, 0f);
+        boxRt.pivot = new Vector2(0.5f, 0f);
+        boxRt.anchoredPosition = new Vector2(0f, 44f);
+        boxRt.sizeDelta = new Vector2(1140f, 185f);
+
+        // Inner dark translucent fill
+        GameObject fillObj = new GameObject("DialogueFill");
+        fillObj.transform.SetParent(dialogueBox.transform, false);
+        Image bg = fillObj.AddComponent<Image>();
+        bg.sprite = roundedPanel;
+        bg.type = Image.Type.Sliced;
+        bg.color = new Color(0.05f, 0.06f, 0.09f, 0.92f);
+        bg.raycastTarget = false;
+        RectTransform fillRt = bg.rectTransform;
+        fillRt.anchorMin = Vector2.zero;
+        fillRt.anchorMax = Vector2.one;
+        fillRt.offsetMin = new Vector2(2f, 2f);
+        fillRt.offsetMax = new Vector2(-2f, -2f);
+
+        // Floating speaker name pill perched on the top-left edge
+        GameObject pillObj = new GameObject("SpeakerPill");
+        pillObj.transform.SetParent(dialogueBox.transform, false);
+        speakerPillBg = pillObj.AddComponent<Image>();
+        speakerPillBg.sprite = roundedPill;
+        speakerPillBg.type = Image.Type.Sliced;
+        speakerPillBg.color = new Color(0.10f, 0.12f, 0.18f, 0.98f);
+        speakerPillBg.raycastTarget = false;
+
+        RectTransform pillRt = speakerPillBg.rectTransform;
+        pillRt.anchorMin = new Vector2(0f, 1f);
+        pillRt.anchorMax = new Vector2(0f, 1f);
+        pillRt.pivot = new Vector2(0f, 0.5f);
+        pillRt.anchoredPosition = new Vector2(28f, 0f);
+        pillRt.sizeDelta = new Vector2(190f, 44f);
+
+        // Colored accent bar inside the left side of the speaker pill
+        GameObject barObj = new GameObject("SpeakerAccent");
+        barObj.transform.SetParent(pillObj.transform, false);
+        speakerAccentBar = barObj.AddComponent<Image>();
+        speakerAccentBar.color = Color.white;
+        speakerAccentBar.raycastTarget = false;
+        RectTransform barRt = speakerAccentBar.rectTransform;
+        barRt.anchorMin = new Vector2(0f, 0.2f);
+        barRt.anchorMax = new Vector2(0f, 0.8f);
+        barRt.pivot = new Vector2(0f, 0.5f);
+        barRt.anchoredPosition = new Vector2(12f, 0f);
+        barRt.sizeDelta = new Vector2(5f, 0f);
+
+        GameObject nameObj = new GameObject("SpeakerName");
+        nameObj.transform.SetParent(pillObj.transform, false);
+        speakerLabel = nameObj.AddComponent<TextMeshProUGUI>();
+        speakerLabel.fontSize = 24f;
+        speakerLabel.fontStyle = FontStyles.Bold;
+        speakerLabel.alignment = TextAlignmentOptions.Left;
+        speakerLabel.raycastTarget = false;
+
+        RectTransform nameRt = speakerLabel.rectTransform;
+        nameRt.anchorMin = Vector2.zero;
+        nameRt.anchorMax = Vector2.one;
+        nameRt.offsetMin = new Vector2(26f, 0f);
+        nameRt.offsetMax = new Vector2(-12f, 0f);
+
+        // Main dialogue text
+        GameObject textObj = new GameObject("DialogueText");
+        textObj.transform.SetParent(dialogueBox.transform, false);
+        dialogueText = textObj.AddComponent<TextMeshProUGUI>();
+        dialogueText.fontSize = 26f;
+        dialogueText.lineSpacing = 6f;
+        dialogueText.color = new Color(0.94f, 0.95f, 0.98f, 1f);
+        dialogueText.alignment = TextAlignmentOptions.TopLeft;
+        dialogueText.textWrappingMode = TextWrappingModes.Normal;
+        dialogueText.raycastTarget = false;
+
+        RectTransform textRt = dialogueText.rectTransform;
+        textRt.anchorMin = Vector2.zero;
+        textRt.anchorMax = Vector2.one;
+        textRt.offsetMin = new Vector2(36f, 38f);
+        textRt.offsetMax = new Vector2(-36f, -34f);
+
+        // Continue hint at bottom-right
+        GameObject hintObj = new GameObject("ContinueHint");
+        hintObj.transform.SetParent(dialogueBox.transform, false);
+        continueHint = hintObj.AddComponent<TextMeshProUGUI>();
+        continueHint.text = "Space / Click to continue";
+        continueHint.fontSize = 17f;
+        continueHint.fontStyle = FontStyles.Italic;
+        continueHint.color = new Color(0.68f, 0.74f, 0.84f, 0.85f);
+        continueHint.alignment = TextAlignmentOptions.Right;
+        continueHint.raycastTarget = false;
+
+        RectTransform hintRt = continueHint.rectTransform;
+        hintRt.anchorMin = new Vector2(1f, 0f);
+        hintRt.anchorMax = new Vector2(1f, 0f);
+        hintRt.pivot = new Vector2(1f, 0f);
+        hintRt.anchoredPosition = new Vector2(-28f, 14f);
+        hintRt.sizeDelta = new Vector2(320f, 24f);
+
+        dialogueBox.SetActive(false);
+    }
+
+    private static Sprite CreateRoundedRectSprite(int size, int radius)
+    {
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        tex.wrapMode = TextureWrapMode.Clamp;
+
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                int dx = x < radius ? radius - x : (x >= size - radius ? x - (size - radius - 1) : 0);
+                int dy = y < radius ? radius - y : (y >= size - radius ? y - (size - radius - 1) : 0);
+                float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                float alpha = (dx == 0 || dy == 0) ? 1f : Mathf.Clamp01(radius + 0.5f - dist);
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
+            }
+        }
+
+        tex.Apply();
+        Vector4 border = new Vector4(radius, radius, radius, radius);
+        return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, border);
+    }
+
+    private void CreateEyelidUI()
+    {
+        GameObject canvasObj = new GameObject("WakeUpEyelidsCanvas");
+        overlayCanvas = canvasObj.AddComponent<Canvas>();
+        overlayCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        overlayCanvas.sortingOrder = 500;
+
+        fadeOverlay = CreatePanel("FadeOverlay", canvasObj.transform, new Color(0f, 0f, 0f, 1f));
+        topEyelid = CreatePanel("TopEyelid", canvasObj.transform, Color.black).rectTransform;
+        bottomEyelid = CreatePanel("BottomEyelid", canvasObj.transform, Color.black).rectTransform;
+
+        topEyelid.anchorMin = new Vector2(0f, 0.5f);
+        topEyelid.anchorMax = new Vector2(1f, 1f);
+        topEyelid.pivot = new Vector2(0.5f, 1f);
+
+        bottomEyelid.anchorMin = new Vector2(0f, 0f);
+        bottomEyelid.anchorMax = new Vector2(1f, 0.5f);
+        bottomEyelid.pivot = new Vector2(0.5f, 0f);
+    }
+
+    private Image CreatePanel(string objName, Transform parent, Color color)
+    {
+        GameObject obj = new GameObject(objName);
+        obj.transform.SetParent(parent, false);
+        Image img = obj.AddComponent<Image>();
+        img.color = color;
+        img.raycastTarget = false;
+
+        RectTransform rt = img.rectTransform;
+        rt.anchorMin = Vector2.zero;
+        rt.anchorMax = Vector2.one;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+        return img;
+    }
+
+    private void SetEyelids(float openAmount)
+    {
+        openAmount = Mathf.Clamp01(openAmount);
+        float halfHeight = Screen.height * 0.55f;
+        float offset = halfHeight * openAmount;
+
+        if (topEyelid != null)
+            topEyelid.anchoredPosition = new Vector2(0f, offset);
+        if (bottomEyelid != null)
+            bottomEyelid.anchoredPosition = new Vector2(0f, -offset);
+        if (fadeOverlay != null)
+        {
+            Color c = fadeOverlay.color;
+            c.a = Mathf.Lerp(0.85f, 0f, openAmount);
+            fadeOverlay.color = c;
+        }
+    }
+
+    private IEnumerator AnimateEyelids(float from, float to, float duration)
+    {
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            elapsed += Mathf.Min(Time.deltaTime, 0.05f);
+            float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / duration));
+            SetEyelids(Mathf.Lerp(from, to, t));
+            yield return null;
+        }
+        SetEyelids(to);
+    }
+
+    private void CreateBlurVolume()
+    {
+        GameObject volObj = new GameObject("WakeUpBlurVolume");
+        blurVolume = volObj.AddComponent<Volume>();
+        blurVolume.isGlobal = true;
+        blurVolume.priority = 100f;
+
+        VolumeProfile profile = ScriptableObject.CreateInstance<VolumeProfile>();
+        depthOfField = profile.Add<DepthOfField>(true);
+        depthOfField.mode.Override(DepthOfFieldMode.Gaussian);
+        depthOfField.gaussianStart.Override(0f);
+        depthOfField.gaussianEnd.Override(startBlurEndDistance);
+        depthOfField.gaussianMaxRadius.Override(startBlurMaxRadius);
+        blurVolume.profile = profile;
+    }
+
+    private void SetBlur(float blurAmount)
+    {
+        if (depthOfField == null)
+            return;
+
+        blurAmount = Mathf.Clamp01(blurAmount);
+        depthOfField.gaussianEnd.value = Mathf.Lerp(40f, startBlurEndDistance, blurAmount);
+        depthOfField.gaussianMaxRadius.value = Mathf.Lerp(0f, startBlurMaxRadius, blurAmount);
+    }
+
+    private IEnumerator AnimateBlur(float from, float to, float duration)
+    {
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            elapsed += Mathf.Min(Time.deltaTime, 0.05f);
+            float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / duration));
+            SetBlur(Mathf.Lerp(from, to, t));
+            yield return null;
+        }
+        SetBlur(to);
+    }
+
+    private void CleanupEffects()
+    {
+        if (overlayCanvas != null)
+            Destroy(overlayCanvas.gameObject);
+        if (blurVolume != null)
+            Destroy(blurVolume.gameObject);
+    }
+
+    private void OnDestroy()
+    {
+        CleanupEffects();
+    }
+}

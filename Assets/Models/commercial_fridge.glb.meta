@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: c9b68ba408855a542a2e39ede5de3953
+guid: 5eccfe39fb7dbd84c97a3ee4f9c2cfc1
 ScriptedImporter:
   internalIDToNameTable: []
   externalObjects: {}
@@ -29,4 +29,4 @@ ScriptedImporter:
   - type: 2
     code: 20
     messages:
-    - KHR_materials_specular
+    - KHR_materials_emissive_strength

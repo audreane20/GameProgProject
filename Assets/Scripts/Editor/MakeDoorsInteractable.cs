@@ -65,4 +65,24 @@ public static class MakeDoorsInteractable
 
         Debug.Log($"[MakeFloorsWalkable] Added MeshCollider to {count} floor object(s) in '{SceneManager.GetActiveScene().name}'.");
     }
+
+    [MenuItem("Tools/Make All Walls & Furniture Solid")]
+    public static void MakeAllMeshesSolid()
+    {
+        int count = 0;
+        foreach (MeshFilter mf in Object.FindObjectsByType<MeshFilter>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (mf.sharedMesh == null || mf.GetComponent<Collider>() != null)
+                continue;
+
+            MeshCollider mc = Undo.AddComponent<MeshCollider>(mf.gameObject);
+            mc.sharedMesh = mf.sharedMesh;
+            count++;
+        }
+
+        if (count > 0)
+            EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
+
+        Debug.Log($"[MakeAllMeshesSolid] Added MeshCollider to {count} object(s) in '{SceneManager.GetActiveScene().name}'.");
+    }
 }
