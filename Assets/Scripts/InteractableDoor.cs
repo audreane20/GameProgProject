@@ -29,6 +29,7 @@ public class InteractableDoor : MonoBehaviour
     private static int lastEvaluatedFrame = -1;
     private static InteractableDoor activeDoor;
     private static Transform cachedPlayer;
+    private static MonsterAI cachedMonster;
 
     private Collider doorCollider;
     private AudioSource audioSource;
@@ -37,8 +38,13 @@ public class InteractableDoor : MonoBehaviour
     private Quaternion closedRotation;
     private Vector3 hingeWorldPos;
     private Vector3 doorCenterOffset;
+    private Vector3 closedDoorCenter;
+    private Vector3 closedDoorNormal;
+    private float closedDoorHalfWidth = 0.5f;
 
     private bool isOpen;
+    private bool openedByMonster;
+    private float monsterClearTimer;
     private float currentAngle;
     private float targetAngle;
     private float angleVelocity;
@@ -158,7 +164,15 @@ public class InteractableDoor : MonoBehaviour
             hingeWorldPos = transform.position;
         }
 
-        doorCenterOffset = transform.TransformPoint(b.center) - hingeWorldPos;
+        // The remaining axis is the door's thickness/normal direction.
+        int thickAxis = 3 - upAxis - widthAxis;
+        Vector3 rawNormal = worldAxes[thickAxis];
+        rawNormal.y = 0f;
+        closedDoorNormal = rawNormal.sqrMagnitude > 0.0001f ? rawNormal.normalized : Vector3.forward;
+        closedDoorCenter = transform.TransformPoint(b.center);
+        closedDoorHalfWidth = Mathf.Max(0.25f, worldSizes[widthAxis] * 0.5f);
+
+        doorCenterOffset = closedDoorCenter - hingeWorldPos;
     }
 
     private void Update()
@@ -177,7 +191,40 @@ public class InteractableDoor : MonoBehaviour
                     EscapeGameManager.Instance.ShowPrompt(prompt);
 
                 if (Input.GetKeyDown(interactKey))
+                {
+                    openedByMonster = false;
+                    monsterClearTimer = 0f;
                     Toggle(player);
+                }
+            }
+        }
+
+        MonsterAI monster = GetMonster();
+        if (monster != null && monster.isActiveAndEnabled && doorCollider != null)
+        {
+            if (!isOpen)
+            {
+                if (monster.IsPathCrossingDoor(closedDoorCenter, closedDoorNormal, closedDoorHalfWidth))
+                    OpenDoor(monster.transform, byMonster: true);
+            }
+            else if (openedByMonster)
+            {
+                bool stillCrossing = monster.IsPathCrossingDoor(closedDoorCenter, closedDoorNormal, closedDoorHalfWidth);
+                float floorDiff = Mathf.Abs(monster.transform.position.y - closedDoorCenter.y);
+                Vector3 flatDelta = monster.transform.position - closedDoorCenter;
+                flatDelta.y = 0f;
+                bool farEnough = floorDiff > 2.0f || flatDelta.sqrMagnitude > (1.95f * 1.95f);
+
+                if (!stillCrossing && farEnough)
+                {
+                    monsterClearTimer += Time.deltaTime;
+                    if (monsterClearTimer >= 0.65f)
+                        CloseDoor();
+                }
+                else
+                {
+                    monsterClearTimer = 0f;
+                }
             }
         }
 
@@ -196,28 +243,40 @@ public class InteractableDoor : MonoBehaviour
         }
     }
 
-    private void Toggle(Transform player)
+    private void Toggle(Transform opener)
     {
-        isOpen = !isOpen;
         if (isOpen)
-        {
-            float dir = flipOpenDirection ? -1f : 1f;
-            if (openAwayFromPlayer)
-            {
-                Vector3 swungPlus = hingeWorldPos + Quaternion.AngleAxis(openAngle, Vector3.up) * doorCenterOffset;
-                Vector3 swungMinus = hingeWorldPos + Quaternion.AngleAxis(-openAngle, Vector3.up) * doorCenterOffset;
-                float distPlus = Vector3.SqrMagnitude(swungPlus - player.position);
-                float distMinus = Vector3.SqrMagnitude(swungMinus - player.position);
-                dir *= distPlus >= distMinus ? 1f : -1f;
-            }
-            targetAngle = openAngle * dir;
-            PlayClip(openSound);
-        }
+            CloseDoor();
         else
+            OpenDoor(opener, byMonster: false);
+    }
+
+    private void OpenDoor(Transform opener, bool byMonster)
+    {
+        isOpen = true;
+        openedByMonster = byMonster;
+        monsterClearTimer = 0f;
+
+        float dir = flipOpenDirection ? -1f : 1f;
+        if (openAwayFromPlayer && opener != null)
         {
-            targetAngle = 0f;
-            PlayClip(closeSound);
+            Vector3 swungPlus = hingeWorldPos + Quaternion.AngleAxis(openAngle, Vector3.up) * doorCenterOffset;
+            Vector3 swungMinus = hingeWorldPos + Quaternion.AngleAxis(-openAngle, Vector3.up) * doorCenterOffset;
+            float distPlus = Vector3.SqrMagnitude(swungPlus - opener.position);
+            float distMinus = Vector3.SqrMagnitude(swungMinus - opener.position);
+            dir *= distPlus >= distMinus ? 1f : -1f;
         }
+        targetAngle = openAngle * dir;
+        PlayClip(openSound);
+    }
+
+    private void CloseDoor()
+    {
+        isOpen = false;
+        openedByMonster = false;
+        monsterClearTimer = 0f;
+        targetAngle = 0f;
+        PlayClip(closeSound);
     }
 
     private void PlayClip(AudioClip clip)
@@ -265,6 +324,13 @@ public class InteractableDoor : MonoBehaviour
         }
 
         return cachedPlayer;
+    }
+
+    private static MonsterAI GetMonster()
+    {
+        if (cachedMonster == null)
+            cachedMonster = FindFirstObjectByType<MonsterAI>();
+        return cachedMonster;
     }
 
     private static void EvaluateActiveDoor(Transform player)

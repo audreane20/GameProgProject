@@ -136,15 +136,60 @@ public class PuzzleSystem : MonoBehaviour
 
         Transform selectedPoint = availablePoints[randomIndex];
 
-        // Copy the position and rotation of the spawn point.
-        puzzlePostIt.transform.SetPositionAndRotation(
-            selectedPoint.position,
-            selectedPoint.rotation
-        );
+        // Copy the position and rotation of the spawn point, and snap flush to the wall behind it if present.
+        Vector3 spawnPos = selectedPoint.position;
+        Quaternion spawnRot = selectedPoint.rotation;
 
+        bool wasActive = puzzlePostIt.activeSelf;
+        if (wasActive)
+            puzzlePostIt.SetActive(false);
+
+        if (Physics.Raycast(
+            selectedPoint.position + selectedPoint.forward * 0.3f,
+            -selectedPoint.forward,
+            out RaycastHit wallHit,
+            1.2f,
+            Physics.DefaultRaycastLayers,
+            QueryTriggerInteraction.Ignore))
+        {
+            spawnPos = wallHit.point + wallHit.normal * 0.012f;
+            spawnRot = Quaternion.LookRotation(wallHit.normal, Vector3.up);
+        }
+
+        puzzlePostIt.transform.SetPositionAndRotation(spawnPos, spawnRot);
+        EnsurePostItTexture();
         puzzlePostIt.SetActive(true);
 
         Debug.Log("Post-it spawned at " + selectedPoint.name);
+    }
+
+    private void EnsurePostItTexture()
+    {
+        if (puzzlePostIt == null)
+            return;
+
+        Renderer rend = puzzlePostIt.GetComponentInChildren<Renderer>();
+        if (rend == null)
+            return;
+
+        Material mat = rend.sharedMaterial;
+        if (mat != null && (mat.HasProperty("_BaseMap") ? mat.GetTexture("_BaseMap") != null : mat.mainTexture != null))
+            return;
+
+        Texture2D tex = Resources.Load<Texture2D>("PostitNote");
+        if (tex == null)
+            return;
+
+        Material inst = rend.material;
+        if (inst.HasProperty("_BaseMap")) inst.SetTexture("_BaseMap", tex);
+        if (inst.HasProperty("_MainTex")) inst.SetTexture("_MainTex", tex);
+        if (inst.HasProperty("_EmissionMap")) inst.SetTexture("_EmissionMap", tex);
+        if (inst.HasProperty("_BaseColor")) inst.SetColor("_BaseColor", Color.white);
+        if (inst.HasProperty("_EmissionColor"))
+        {
+            inst.EnableKeyword("_EMISSION");
+            inst.SetColor("_EmissionColor", new Color(0.45f, 0.42f, 0.18f, 1f));
+        }
     }
 
     private GameObject GetSelectedPuzzle()

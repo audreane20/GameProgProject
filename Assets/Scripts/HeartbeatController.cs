@@ -35,13 +35,16 @@ public class HeartbeatController : MonoBehaviour
             heartbeatSource.pitch = restingPitch;
             heartbeatSource.volume = restingVolume;
 
-            if (!heartbeatSource.isPlaying)
+            if (!(silenceWhenInactive && ShouldBeSilent()) && !heartbeatSource.isPlaying)
                 heartbeatSource.Play();
         }
     }
 
     void Update()
     {
+        if (playerStamina == null)
+            playerStamina = FindFirstObjectByType<PlayerStamina>();
+
         if (heartbeatSource == null || playerStamina == null)
         {
             return;
@@ -101,8 +104,8 @@ public class HeartbeatController : MonoBehaviour
         if (HospitalConversation.IsTalking)
             return true;
 
-        // Caught or escaped.
+        // Caught, escaped, or opening intro still running.
         var gm = EscapeGameManager.Instance;
-        return gm != null && gm.IsOver;
+        return gm != null && (gm.IsOver || !gm.CanInteractWithPuzzle);
     }
 }

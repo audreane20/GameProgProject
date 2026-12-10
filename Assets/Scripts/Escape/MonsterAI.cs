@@ -88,17 +88,16 @@ public class MonsterAI : MonoBehaviour
     private float stunTimer;
     private bool isStunned = false;    
 
+    private void OnEnable()
+    {
+        startTime = Time.time;
+    }
+
     private void Start()
     {
         agent = GetComponent<NavMeshAgent>();
         gm = EscapeGameManager.Instance;
-        GameObject p = GameObject.FindWithTag("Player");
-        if (p != null)
-        {
-            player = p.transform;
-            playerCC = p.GetComponent<CharacterController>();
-            playerMove = p.GetComponent<ChildPlayerController>();
-        }
+        ResolvePlayer();
         startTime = Time.time;
 
         if (eyeRenderer != null)
@@ -125,6 +124,63 @@ public class MonsterAI : MonoBehaviour
         if (TryPlaceOnNavMesh()) EnterState(State.Roam);
     }
 
+    /// <summary>
+    /// Returns true when the monster is navigating and its upcoming path crosses through this doorway,
+    /// preventing it from opening doors while merely walking past them in a hallway.
+    /// </summary>
+    public bool IsPathCrossingDoor(Vector3 doorCenter, Vector3 doorNormal, float doorHalfWidth)
+    {
+        if (agent == null || !agent.enabled || !agent.isOnNavMesh || agent.isStopped || !agent.hasPath)
+            return false;
+
+        if (Mathf.Abs(transform.position.y - doorCenter.y) > 2.0f)
+            return false;
+
+        Vector3 flatToDoor = doorCenter - transform.position;
+        flatToDoor.y = 0f;
+        if (flatToDoor.sqrMagnitude > 1.75f * 1.75f)
+            return false;
+
+        Vector3[] corners = agent.path.corners;
+        if (corners == null || corners.Length < 2)
+            return SegmentCrossesDoor(transform.position, agent.steeringTarget, doorCenter, doorNormal, doorHalfWidth);
+
+        int limit = Mathf.Min(corners.Length - 1, 4);
+        Vector3 prev = transform.position;
+        for (int i = 1; i <= limit; i++)
+        {
+            Vector3 next = corners[i];
+            if (SegmentCrossesDoor(prev, next, doorCenter, doorNormal, doorHalfWidth))
+                return true;
+            prev = next;
+        }
+        return false;
+    }
+
+    private static bool SegmentCrossesDoor(Vector3 a, Vector3 b, Vector3 doorCenter, Vector3 doorNormal, float doorHalfWidth)
+    {
+        Vector2 n = new Vector2(doorNormal.x, doorNormal.z);
+        if (n.sqrMagnitude < 0.0001f)
+            return false;
+        n.Normalize();
+
+        Vector2 da = new Vector2(a.x - doorCenter.x, a.z - doorCenter.z);
+        Vector2 db = new Vector2(b.x - doorCenter.x, b.z - doorCenter.z);
+
+        float sideA = Vector2.Dot(da, n);
+        float sideB = Vector2.Dot(db, n);
+        if (sideA * sideB > 0.04f)
+            return false;
+
+        float denom = sideA - sideB;
+        float t = Mathf.Abs(denom) > 0.0001f ? Mathf.Clamp01(sideA / denom) : 0.5f;
+        Vector2 hitXZ = Vector2.Lerp(da, db, t);
+
+        Vector2 tangent = new Vector2(-n.y, n.x);
+        float lateral = Mathf.Abs(Vector2.Dot(hitXZ, tangent));
+        return lateral <= doorHalfWidth + 0.35f;
+    }
+
     private bool TryPlaceOnNavMesh()
     {
         if (agent.isOnNavMesh) return true;
@@ -138,7 +194,39 @@ public class MonsterAI : MonoBehaviour
         if (surface != null)
         {
             Debug.LogWarning("MonsterAI: no NavMesh found, baking one now. Run Tools > Hospital Escape > Add or Reset Monster to bake it in the editor.", this);
+            // Temporarily disable door colliders so doorways remain walkable in the NavMesh.
+            InteractableDoor[] doors = FindObjectsByType<InteractableDoor>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            Collider[] doorCols = new Collider[doors.Length];
+            bool[] wasEnabled = new bool[doors.Length];
+            for (int i = 0; i < doors.Length; i++)
+            {
+                doorCols[i] = doors[i].GetComponent<Collider>();
+                if (doorCols[i] != null)
+                {
+                    wasEnabled[i] = doorCols[i].enabled;
+                    doorCols[i].enabled = false;
+                }
+            }
+            // Add temporary smooth ramp bridges over Hospital's central stairs so 2F <-> 1F NavMesh connects cleanly.
+            var tempRamps = new System.Collections.Generic.List<GameObject>(2);
+            if (GameObject.Find("Object_2") != null)
+            {
+                tempRamps.Add(CreateTempStairRamp(new Vector3(-5.04f, 6.66f, 6.10f), new Vector3(-5.04f, 4.16f, 1.35f), 1.3f));
+                tempRamps.Add(CreateTempStairRamp(new Vector3(4.10f, 6.66f, 6.10f), new Vector3(4.10f, 4.16f, 1.35f), 1.3f));
+            }
+
             surface.BuildNavMesh();
+
+            for (int i = 0; i < tempRamps.Count; i++)
+            {
+                if (tempRamps[i] != null)
+                    Destroy(tempRamps[i]);
+            }
+            for (int i = 0; i < doors.Length; i++)
+            {
+                if (doorCols[i] != null)
+                    doorCols[i].enabled = wasEnabled[i];
+            }
             if (NavMesh.SamplePosition(transform.position, out hit, 40f, NavMesh.AllAreas))
             {
                 agent.Warp(hit.position);
@@ -147,6 +235,18 @@ public class MonsterAI : MonoBehaviour
         }
         Debug.LogError("MonsterAI: there is no NavMesh for the monster to walk on. Use Tools > Hospital Escape > Add or Reset Monster.", this);
         return false;
+    }
+
+    private static GameObject CreateTempStairRamp(Vector3 top, Vector3 bottom, float width)
+    {
+        GameObject ramp = new GameObject("TempStairNavRamp");
+        Vector3 delta = top - bottom;
+        float length = delta.magnitude + 0.6f;
+        ramp.transform.position = (top + bottom) * 0.5f + Vector3.down * 0.06f;
+        ramp.transform.rotation = Quaternion.LookRotation(delta.normalized, Vector3.up);
+        BoxCollider col = ramp.AddComponent<BoxCollider>();
+        col.size = new Vector3(width, 0.14f, length);
+        return ramp;
     }
 
     private AudioSource NewSource(string name, AudioClip clip, bool loop, float volume, float spatial, float minDist = 1f, float maxDist = 20f)
@@ -166,9 +266,30 @@ public class MonsterAI : MonoBehaviour
         return a;
     }
 
+    private void ResolvePlayer()
+    {
+        if (player != null) return;
+        GameObject p = GameObject.FindWithTag("Player");
+        if (p == null && gm != null && gm.Player != null)
+            p = gm.Player.gameObject;
+        if (p == null)
+        {
+            ChildPlayerController pc = FindFirstObjectByType<ChildPlayerController>(FindObjectsInactive.Include);
+            if (pc != null) p = pc.gameObject;
+        }
+        if (p != null)
+        {
+            player = p.transform;
+            playerCC = p.GetComponent<CharacterController>();
+            playerMove = p.GetComponent<ChildPlayerController>();
+        }
+    }
+
     private void Update()
     {
-        if (player == null) return;
+        if (gm == null) gm = EscapeGameManager.Instance;
+        if (player == null) ResolvePlayer();
+        if (player == null || !player.gameObject.activeInHierarchy) return;
         if (!agent.isOnNavMesh)
         {
             navRetryTimer -= Time.deltaTime;
@@ -416,20 +537,31 @@ public class MonsterAI : MonoBehaviour
         if (waypoints == null || waypoints.Length == 0) return;
         int best = -1;
         float bestScore = float.MinValue;
-        for (int tries = 0; tries < 4; tries++)
+        NavMeshPath testPath = new NavMeshPath();
+
+        for (int tries = 0; tries < 8; tries++)
         {
             int i = Random.Range(0, waypoints.Length);
+            if (waypoints[i] == null) continue;
             if (i == waypointIndex && waypoints.Length > 1) continue;
+
+            Vector3 candidate = waypoints[i].position;
+            if (NavMesh.SamplePosition(candidate, out NavMeshHit candidateHit, 3f, NavMesh.AllAreas))
+                candidate = candidateHit.position;
+
+            bool reachable = agent.CalculatePath(candidate, testPath) && testPath.status == NavMeshPathStatus.PathComplete;
             float score = preferAwayFromPlayer && player != null
-                ? Vector3.Distance(waypoints[i].position, player.position)
+                ? Vector3.Distance(candidate, player.position)
                 : Random.value;
+            if (!reachable) score -= 1000f;
+
             if (score > bestScore) { bestScore = score; best = i; }
         }
         if (best < 0) best = (waypointIndex + 1) % waypoints.Length;
         waypointIndex = best;
 
         Vector3 target = waypoints[best].position;
-        if (NavMesh.SamplePosition(target, out NavMeshHit hit, 2f, NavMesh.AllAreas))
+        if (NavMesh.SamplePosition(target, out NavMeshHit hit, 3f, NavMesh.AllAreas))
             target = hit.position;
         agent.SetDestination(target);
         SetAnim("Walk");

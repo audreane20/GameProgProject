@@ -94,6 +94,7 @@ public class BedWakeUpIntro : MonoBehaviour
     [SerializeField] private float shakeRotationAmount = 1.8f;
     [SerializeField] private float blackoutOverlayAlpha = 0.88f;
     [SerializeField] private AudioClip powerOutSound;
+    [SerializeField] private Volume horrorVolume;
     [Tooltip("Where the camera hops out of bed relative to its starting bed rotation.")]
     [SerializeField] private Vector3 jumpOutOffset = new Vector3(0.65f, 0.15f, 0.4f);
     [SerializeField] private float jumpOutDuration = 0.55f;
@@ -129,11 +130,23 @@ public class BedWakeUpIntro : MonoBehaviour
     private float yawOffset;
     private float pitchOffset;
     private GameObject disabledPlayerObject;
+    private FlickeringLight[] pausedFlickers;
 
     private void Awake()
     {
-        if (playOnStart && disablePlayer)
-            DisablePlayerBeforeStart();
+        if (playOnStart)
+        {
+            if (horrorVolume == null)
+            {
+                GameObject hv = GameObject.Find("Global Volume (Horror)");
+                if (hv != null) horrorVolume = hv.GetComponent<Volume>();
+            }
+            if (horrorVolume != null)
+                horrorVolume.weight = 0f;
+
+            if (disablePlayer)
+                DisablePlayerBeforeStart();
+        }
     }
 
     private void Start()
@@ -159,6 +172,75 @@ public class BedWakeUpIntro : MonoBehaviour
             return;
 
         StartCoroutine(WakeUpRoutine());
+    }
+
+    public void SkipForRetry()
+    {
+        StopAllCoroutines();
+        IsPlaying = false;
+        CleanupEffects();
+
+        if (momTarget == null)
+        {
+            GameObject momObj = GameObject.Find("Mom");
+            if (momObj != null) momTarget = momObj.transform;
+        }
+        if (doctorTarget == null)
+        {
+            GameObject doctorObj = GameObject.Find("Doctor");
+            if (doctorObj != null) doctorTarget = doctorObj.transform;
+        }
+
+        if (momTarget != null) momTarget.gameObject.SetActive(false);
+        if (doctorTarget != null) doctorTarget.gameObject.SetActive(false);
+
+        // Apply post-outage lighting state.
+        if (horrorVolume == null)
+        {
+            GameObject hv = GameObject.Find("Global Volume (Horror)");
+            if (hv != null) horrorVolume = hv.GetComponent<Volume>();
+        }
+        if (horrorVolume != null)
+            horrorVolume.weight = 1f;
+
+        if (pausedFlickers != null)
+        {
+            for (int i = 0; i < pausedFlickers.Length; i++)
+            {
+                if (pausedFlickers[i] != null)
+                    pausedFlickers[i].enabled = true;
+            }
+        }
+
+        Light[] sceneLights = FindObjectsByType<Light>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        for (int i = 0; i < sceneLights.Length; i++)
+        {
+            if (sceneLights[i] != null && sceneLights[i].GetComponentInParent<ChildPlayerController>() == null)
+                sceneLights[i].intensity = 0f;
+        }
+        RenderSettings.ambientLight = new Color(0.10f, 0.11f, 0.15f, 1f);
+        RenderSettings.ambientIntensity = 0.45f;
+
+        if (disabledPlayerObject == null)
+            DisablePlayerBeforeStart();
+
+        Camera cam = targetCamera != null ? targetCamera : Camera.main;
+        Vector3 spawnPos = cam != null ? cam.transform.position : fallbackBedPosition;
+        Quaternion spawnRot = cam != null ? Quaternion.LookRotation(new Vector3(cam.transform.forward.x, 0f, cam.transform.forward.z).normalized, Vector3.up) : Quaternion.identity;
+
+        if (cam != null)
+        {
+            spawnPos = cam.transform.position + spawnRot * jumpOutOffset;
+            if (Physics.Raycast(spawnPos + Vector3.up * 0.5f, Vector3.down, out RaycastHit hit, 10f, ~0, QueryTriggerInteraction.Ignore))
+                spawnPos = hit.point + Vector3.up * 0.05f;
+        }
+
+        if (enablePlayerAfterIntro && disabledPlayerObject != null)
+        {
+            disabledPlayerObject.transform.position = spawnPos;
+            disabledPlayerObject.transform.rotation = spawnRot;
+            disabledPlayerObject.SetActive(true);
+        }
     }
 
     private IEnumerator WakeUpRoutine()
@@ -213,6 +295,22 @@ public class BedWakeUpIntro : MonoBehaviour
 
         CreateEyelidUI();
         CreateBlurVolume();
+
+        // Keep the opening plain and calm: disable horror volume and flickering lights until the outage.
+        if (horrorVolume == null)
+        {
+            GameObject hv = GameObject.Find("Global Volume (Horror)");
+            if (hv != null) horrorVolume = hv.GetComponent<Volume>();
+        }
+        if (horrorVolume != null)
+            horrorVolume.weight = 0f;
+
+        pausedFlickers = FindObjectsByType<FlickeringLight>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        for (int i = 0; i < pausedFlickers.Length; i++)
+        {
+            if (pausedFlickers[i] != null)
+                pausedFlickers[i].enabled = false;
+        }
 
         SetEyelids(0f); // 0 = closed, 1 = open
         SetBlur(1f);    // 1 = blurry, 0 = sharp
@@ -433,8 +531,21 @@ public class BedWakeUpIntro : MonoBehaviour
         yield return WaitClamped(0.07f);
         SetLightsMultiplier(sceneLights, originalIntensities, 0f);
 
-        RenderSettings.ambientLight = new Color(0.015f, 0.015f, 0.025f, 1f);
-        RenderSettings.ambientIntensity = 0.05f;
+        // Activate horror visuals & sound right as the power cuts out.
+        if (horrorVolume != null)
+            horrorVolume.weight = 1f;
+
+        if (pausedFlickers != null)
+        {
+            for (int i = 0; i < pausedFlickers.Length; i++)
+            {
+                if (pausedFlickers[i] != null)
+                    pausedFlickers[i].enabled = true;
+            }
+        }
+
+        RenderSettings.ambientLight = new Color(0.10f, 0.11f, 0.15f, 1f);
+        RenderSettings.ambientIntensity = 0.45f;
 
         if (fadeOverlay != null)
         {

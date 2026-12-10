@@ -2541,9 +2541,6 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 4067852583272456787, guid: af46c1c5bea70ac46ab471ab5b707b2d, type: 3}
       insertIndex: -1
       addedObject: {fileID: 1828452351159260939}
-    - targetCorrespondingSourceObject: {fileID: 4067852583272456787, guid: af46c1c5bea70ac46ab471ab5b707b2d, type: 3}
-      insertIndex: -1
-      addedObject: {fileID: 1828452351159260943}
   m_SourcePrefab: {fileID: 100100000, guid: af46c1c5bea70ac46ab471ab5b707b2d, type: 3}
 --- !u!1 &1828452351159260937 stripped
 GameObject:
@@ -2568,24 +2565,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::KiaraPauseMenu
   pausePanel: {fileID: 1848388338}
---- !u!114 &1828452351159260943
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1828452351159260937}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 27fe9bb61eabb424cb79c48d815683da, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::StaminaHUD
-  playerStamina: {fileID: 1109442783}
-  staminaBar: {fileID: 1739170891}
-  staminaFill: {fileID: 647676933}
-  normalColor: {r: 0, g: 1, b: 0, a: 1}
-  lowColor: {r: 1, g: 0, b: 0, a: 1}
-  exhaustedText: {fileID: 1564118654}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

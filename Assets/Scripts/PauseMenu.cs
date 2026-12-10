@@ -15,12 +15,18 @@ public class PauseMenu : MonoBehaviour
     public GameObject controlsButton;
     public GameObject mainMenuButton;
 
+    void Awake()
+    {
+        if (pausePanel != null) pausePanel.SetActive(false);
+        if (controlsPanel != null) controlsPanel.SetActive(false);
+    }
+
     void Start()
     {
         // hides menu when gameplay starts
-        pausePanel.SetActive(false);
+        if (pausePanel != null) pausePanel.SetActive(false);
         // Keep the instructions hidden when scene begins
-        controlsPanel.SetActive(false);
+        if (controlsPanel != null) controlsPanel.SetActive(false);
     }
 
     private void Update()

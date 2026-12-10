@@ -1,3 +1,4 @@
+using Unity.AI.Navigation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -84,5 +85,44 @@ public static class MakeDoorsInteractable
             EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
 
         Debug.Log($"[MakeAllMeshesSolid] Added MeshCollider to {count} object(s) in '{SceneManager.GetActiveScene().name}'.");
+    }
+
+    [MenuItem("Tools/Bake Hospital Monster NavMesh")]
+    public static void BakeMonsterNavMesh()
+    {
+        NavMeshSurface surface = Object.FindFirstObjectByType<NavMeshSurface>();
+        if (surface == null)
+        {
+            Debug.LogWarning("[BakeMonsterNavMesh] No NavMeshSurface found in active scene.");
+            return;
+        }
+
+        InteractableDoor[] doors = Object.FindObjectsByType<InteractableDoor>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        Collider[] doorCols = new Collider[doors.Length];
+        bool[] wasEnabled = new bool[doors.Length];
+        for (int i = 0; i < doors.Length; i++)
+        {
+            doorCols[i] = doors[i].GetComponent<Collider>();
+            if (doorCols[i] != null)
+            {
+                wasEnabled[i] = doorCols[i].enabled;
+                doorCols[i].enabled = false;
+            }
+        }
+
+        try
+        {
+            surface.BuildNavMesh();
+            EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
+            Debug.Log($"[BakeMonsterNavMesh] Baked NavMesh for '{SceneManager.GetActiveScene().name}' (bypassed {doors.Length} door colliders).");
+        }
+        finally
+        {
+            for (int i = 0; i < doors.Length; i++)
+            {
+                if (doorCols[i] != null)
+                    doorCols[i].enabled = wasEnabled[i];
+            }
+        }
     }
 }

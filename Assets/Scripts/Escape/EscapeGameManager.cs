@@ -11,6 +11,7 @@ public class EscapeGameManager : MonoBehaviour
     public static EscapeGameManager Instance { get; private set; }
 
     [Header("Story Opening")]
+    [SerializeField] private BedWakeUpIntro bedWakeUpIntro;
     [SerializeField] private HospitalConversation hospitalConversation;
     [SerializeField] private GameObject motherObject;
     [SerializeField] private GameObject nurseObject;
@@ -104,13 +105,29 @@ public class EscapeGameManager : MonoBehaviour
     private void Start()
     {
         GameObject playerObject = GameObject.FindWithTag("Player");
+        if (playerObject == null)
+        {
+            ChildPlayerController pc = FindFirstObjectByType<ChildPlayerController>(FindObjectsInactive.Include);
+            if (pc != null) playerObject = pc.gameObject;
+        }
         Player = playerObject != null ? playerObject.transform : null;
+
+        if (bedWakeUpIntro == null)
+            bedWakeUpIntro = FindFirstObjectByType<BedWakeUpIntro>(FindObjectsInactive.Include);
 
         sfx = gameObject.AddComponent<AudioSource>();
         sfx.playOnAwake = false;
 
         BuildUI();
-        SetUpPlayer();
+        if (bedWakeUpIntro != null && pauseMenu != null)
+        {
+            if (pauseMenu.pausePanel != null) pauseMenu.pausePanel.SetActive(false);
+            if (pauseMenu.controlsPanel != null) pauseMenu.controlsPanel.SetActive(false);
+            Canvas hudCanvas = pauseMenu.GetComponent<Canvas>();
+            if (hudCanvas != null) hudCanvas.enabled = false;
+        }
+        if (Player != null && Player.gameObject.activeInHierarchy)
+            SetUpPlayer();
         puzzle = FindFirstObjectByType<PuzzleSystem>();
         waitingForPuzzle = puzzle != null && puzzle.isActiveAndEnabled;
         if (waitingForPuzzle && key != null)
@@ -196,59 +213,86 @@ public class EscapeGameManager : MonoBehaviour
 
         SaveAndSuspendOpeningGameplay();
 
-        if (!retry)
+        if (bedWakeUpIntro != null)
         {
-            // Show the mother and nurse during the conversation.
             SetFade(0f);
 
-            if (hospitalConversation != null)
+            if (retry)
             {
-                yield return hospitalConversation.PlayOpening();
+                bedWakeUpIntro.SkipForRetry();
+                yield return null;
             }
             else
             {
-                Debug.LogWarning(
-                    "Assign HospitalConversationManager to the " +
-                    "Hospital Conversation field on EscapeGameManager."
-                );
-            }
-
-            ShowMessage(
-                "Child: I'm tired... I think I'll close my eyes.",
-                3f
-            );
-
-            yield return new WaitForSeconds(3.5f);
-
-            // The child closes his eyes.
-            for (float t = 0f; t < 2f; t += Time.deltaTime)
-            {
-                SetFade(t / 2f);
+                // Wait one frame for BedWakeUpIntro.Start() to begin, then wait until it finishes.
                 yield return null;
+                while (bedWakeUpIntro.IsPlaying)
+                    yield return null;
             }
 
-            SetFade(1f);
-            ClearMessage();
+            // Re-resolve Player now that BedWakeUpIntro has activated ChildPlayer.
+            GameObject activePlayer = GameObject.FindWithTag("Player");
+            if (activePlayer != null)
+                Player = activePlayer.transform;
+            SetUpPlayer();
+            SaveAndSuspendOpeningGameplay();
         }
-
-        // The family is absent from the nightmare.
-        if (motherObject != null)
-            motherObject.SetActive(false);
-
-        if (nurseObject != null)
-            nurseObject.SetActive(false);
-
-        if (!retry)
+        else
         {
-            yield return new WaitForSeconds(2f);
-
-            // The nightmare hospital becomes visible.
-            for (float t = 0f; t < 3f; t += Time.deltaTime)
+            if (!retry)
             {
-                SetFade(1f - t / 3f);
-                yield return null;
+                // Show the mother and nurse during the conversation.
+                SetFade(0f);
+
+                if (hospitalConversation != null)
+                {
+                    yield return hospitalConversation.PlayOpening();
+                }
+                else
+                {
+                    Debug.LogWarning(
+                        "Assign HospitalConversationManager to the " +
+                        "Hospital Conversation field on EscapeGameManager."
+                    );
+                }
+
+                ShowMessage(
+                    "Child: I'm tired... I think I'll close my eyes.",
+                    3f
+                );
+
+                yield return new WaitForSeconds(3.5f);
+
+                // The child closes his eyes.
+                for (float t = 0f; t < 2f; t += Time.deltaTime)
+                {
+                    SetFade(t / 2f);
+                    yield return null;
+                }
+
+                SetFade(1f);
+                ClearMessage();
             }
 
+            // The family is absent from the nightmare.
+            if (motherObject != null)
+                motherObject.SetActive(false);
+
+            if (nurseObject != null)
+                nurseObject.SetActive(false);
+
+            if (!retry)
+            {
+                yield return new WaitForSeconds(2f);
+
+                // The nightmare hospital becomes visible.
+                for (float t = 0f; t < 3f; t += Time.deltaTime)
+                {
+                    SetFade(1f - t / 3f);
+                    yield return null;
+                }
+
+            }
         }
 
         SetFade(0f);
@@ -268,15 +312,18 @@ public class EscapeGameManager : MonoBehaviour
 
         if (retry) yield break;
 
-        ShowMessage(
-            "Where did everyone go? Something is wrong...",
-            4f
-        );
+        if (bedWakeUpIntro == null)
+        {
+            ShowMessage(
+                "Where did everyone go? Something is wrong...",
+                4f
+            );
 
-        yield return new WaitForSeconds(5f);
+            yield return new WaitForSeconds(5f);
 
-        if (IsOver)
-            yield break;
+            if (IsOver)
+                yield break;
+        }
 
         ShowMessage(
             waitingForPuzzle ? "F toggles your flashlight. Find the glowing Post-it and press E." : "F toggles your flashlight. Find the key and get out.",
@@ -297,47 +344,63 @@ public class EscapeGameManager : MonoBehaviour
 
     private void SaveAndSuspendOpeningGameplay()
     {
+        bool firstSave = !openingStateSaved;
+
         openingMovement = Player != null
             ? Player.GetComponent<ChildPlayerController>()
             : null;
 
-        movementWasEnabled =
-            openingMovement != null && openingMovement.enabled;
+        if (firstSave || !movementWasEnabled)
+            movementWasEnabled = openingMovement != null && openingMovement.enabled;
 
-        openingMonster = FindFirstObjectByType<MonsterAI>();
+        if (openingMonster == null)
+            openingMonster = FindFirstObjectByType<MonsterAI>(FindObjectsInactive.Include);
 
-        monsterWasEnabled =
-            openingMonster != null && openingMonster.enabled;
+        if (firstSave)
+            monsterWasEnabled = openingMonster != null && openingMonster.enabled;
 
-        openingAgent = openingMonster != null
-            ? openingMonster.GetComponent<NavMeshAgent>()
-            : null;
+        if (openingAgent == null && openingMonster != null)
+            openingAgent = openingMonster.GetComponent<NavMeshAgent>();
 
         // Stop an existing navigation path as well as the AI script.
         if (openingAgent != null &&
             openingAgent.enabled &&
             openingAgent.isOnNavMesh)
         {
-            agentWasStopped = openingAgent.isStopped;
-            agentStateSaved = true;
+            if (!agentStateSaved)
+            {
+                agentWasStopped = openingAgent.isStopped;
+                agentStateSaved = true;
+            }
             openingAgent.isStopped = true;
         }
 
         if (pauseMenu == null)
-            pauseMenu = FindFirstObjectByType<PauseMenu>();
+            pauseMenu = FindFirstObjectByType<PauseMenu>(FindObjectsInactive.Include);
 
-        pauseWasEnabled = pauseMenu != null && pauseMenu.enabled;
+        if (firstSave)
+            pauseWasEnabled = pauseMenu != null && pauseMenu.enabled;
         openingStateSaved = true;
 
-        // Disable pause before the conversation changes timeScale.
+        // Disable pause and hide HUD Canvas during the opening intro/conversation.
         if (pauseMenu != null)
+        {
+            if (pauseMenu.pausePanel != null) pauseMenu.pausePanel.SetActive(false);
+            if (pauseMenu.controlsPanel != null) pauseMenu.controlsPanel.SetActive(false);
+            Canvas hudCanvas = pauseMenu.GetComponent<Canvas>();
+            if (hudCanvas != null) hudCanvas.enabled = false;
             pauseMenu.enabled = false;
+        }
 
         if (openingMovement != null)
             openingMovement.enabled = false;
 
         if (openingMonster != null)
+        {
             openingMonster.enabled = false;
+            if (bedWakeUpIntro != null)
+                openingMonster.gameObject.SetActive(false);
+        }
     }
 
     private void RestoreOpeningGameplay()
@@ -346,10 +409,14 @@ public class EscapeGameManager : MonoBehaviour
             return;
 
         if (openingMovement != null)
-            openingMovement.enabled = movementWasEnabled;
+            openingMovement.enabled = movementWasEnabled || bedWakeUpIntro != null;
 
         if (openingMonster != null)
-            openingMonster.enabled = monsterWasEnabled;
+        {
+            if (!openingMonster.gameObject.activeSelf)
+                openingMonster.gameObject.SetActive(true);
+            openingMonster.enabled = monsterWasEnabled || bedWakeUpIntro != null;
+        }
 
         if (agentStateSaved &&
             openingAgent != null &&
@@ -360,7 +427,13 @@ public class EscapeGameManager : MonoBehaviour
         }
 
         if (pauseMenu != null)
-            pauseMenu.enabled = pauseWasEnabled;
+        {
+            if (pauseMenu.pausePanel != null) pauseMenu.pausePanel.SetActive(false);
+            if (pauseMenu.controlsPanel != null) pauseMenu.controlsPanel.SetActive(false);
+            Canvas hudCanvas = pauseMenu.GetComponent<Canvas>();
+            if (hudCanvas != null) hudCanvas.enabled = true;
+            pauseMenu.enabled = pauseWasEnabled || bedWakeUpIntro != null;
+        }
 
         openingStateSaved = false;
     }
