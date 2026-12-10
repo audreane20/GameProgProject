@@ -194,7 +194,12 @@ public class MonsterAI : MonoBehaviour
         if (surface != null)
         {
             Debug.LogWarning("MonsterAI: no NavMesh found, baking one now. Run Tools > Hospital Escape > Add or Reset Monster to bake it in the editor.", this);
-            // Temporarily disable door colliders so doorways remain walkable in the NavMesh.
+            // Temporarily disable door colliders and our own collider so doorways and spawn remain walkable.
+            Collider ownCol = GetComponent<Collider>();
+            bool ownColWasEnabled = ownCol != null && ownCol.enabled;
+            if (ownCol != null)
+                ownCol.enabled = false;
+
             InteractableDoor[] doors = FindObjectsByType<InteractableDoor>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             Collider[] doorCols = new Collider[doors.Length];
             bool[] wasEnabled = new bool[doors.Length];
@@ -227,6 +232,8 @@ public class MonsterAI : MonoBehaviour
                 if (doorCols[i] != null)
                     doorCols[i].enabled = wasEnabled[i];
             }
+            if (ownCol != null)
+                ownCol.enabled = ownColWasEnabled;
             if (NavMesh.SamplePosition(transform.position, out hit, 40f, NavMesh.AllAreas))
             {
                 agent.Warp(hit.position);
@@ -652,8 +659,12 @@ public class MonsterAI : MonoBehaviour
 
     public void InvestigateObject(Vector3 position)
     {
-        if (state == State.Chase || state == State.Attack) return;
-        lastSeen = position;
+        if (state == State.Chase || state == State.Attack || isStunned) return;
+        if (agent == null || !agent.enabled || !agent.isOnNavMesh) return;
+
+        lastSeen = NavMesh.SamplePosition(position, out NavMeshHit hit, 5f, NavMesh.AllAreas)
+            ? hit.position
+            : position;
         EnterState(State.Investigate);
     }
     public void Stunned(float duration)
@@ -662,8 +673,11 @@ public class MonsterAI : MonoBehaviour
 
         isStunned = true;
         stunTimer = duration;
-        agent.isStopped = true;
-        agent.velocity = Vector3.zero;
+        if (agent != null && agent.enabled && agent.isOnNavMesh)
+        {
+            agent.isStopped = true;
+            agent.velocity = Vector3.zero;
+        }
     }
 
     private void ContinueStunned()

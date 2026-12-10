@@ -30,9 +30,9 @@ public class HangmanGame : MonoBehaviour
 
     private readonly string[] words =
     {
-        "BANDAGE", "PATIENT", "STRETCHER", "THERMOMETER",
-        "BANDAGES", "CLIPBOARD", "SURGEON", "PHARMACY",
-        "BANDWIDTH", "SCALPEL", "SYRINGE", "BANDANA"
+        "RADIOLOGY", "SCANNER", "CAFETERIA", "HALLWAY",
+        "BANDAGE", "STRETCHER", "THERMOMETER", "CLIPBOARD",
+        "PHARMACY", "EMERGENCY", "SCALPEL", "HOSPITAL"
     };
 
     private readonly Dictionary<char, Button> keys =

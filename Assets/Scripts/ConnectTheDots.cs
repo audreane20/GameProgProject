@@ -16,7 +16,10 @@ public class ConnectTheDots : MonoBehaviour,
     [SerializeField] private UnityEvent onHudClosed = new UnityEvent();
 
     private readonly List<RectTransform> dots = new List<RectTransform>();
+    private readonly List<Image> dotImages = new List<Image>();
+    private readonly List<Color> initialDotColors = new List<Color>();
     private readonly List<RectTransform> lines = new List<RectTransform>();
+    private readonly Color connectedDotTint = new Color(0.66f, 0.80f, 0.68f, 1f);
 
     private RectTransform panel;
     private int nextDot;
@@ -45,6 +48,9 @@ public class ConnectTheDots : MonoBehaviour,
             }
 
             dots.Add(dot);
+            Image dotImg = dot.GetComponent<Image>();
+            dotImages.Add(dotImg);
+            initialDotColors.Add(dotImg != null ? dotImg.color : Color.white);
         }
     }
 
@@ -61,6 +67,7 @@ public class ConnectTheDots : MonoBehaviour,
 
         // Play a click when selecting the first dot.
         audioManager?.PlayClick();
+        HighlightDot(0, true);
 
         nextDot = 1; // List index 1 is Dot2.
         CreateLine();
@@ -87,6 +94,7 @@ public class ConnectTheDots : MonoBehaviour,
         // Snap this segment to the center of the correct dot.
         Vector2 end = DotCenter(dots[nextDot]);
         UpdateLine(start, end);
+        HighlightDot(nextDot, true);
         nextDot++;
 
         // Play a click for every correctly connected dot.
@@ -143,6 +151,19 @@ public class ConnectTheDots : MonoBehaviour,
             Destroy(line.gameObject);
 
         lines.Clear();
+
+        for (int i = 0; i < dotImages.Count; i++)
+            HighlightDot(i, false);
+    }
+
+    private void HighlightDot(int index, bool connected)
+    {
+        if (index < 0 || index >= dotImages.Count)
+            return;
+
+        Image img = dotImages[index];
+        if (img != null)
+            img.color = connected ? connectedDotTint : initialDotColors[index];
     }
 
     private bool IsOverDot(RectTransform dot, PointerEventData eventData)

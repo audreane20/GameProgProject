@@ -17,6 +17,10 @@ public class EscapeGameManager : MonoBehaviour
     [SerializeField] private GameObject nurseObject;
     [SerializeField] private PauseMenu pauseMenu;
 
+    [Header("Puzzles")]
+    [SerializeField] private PuzzleSystem paperPuzzle;
+    [SerializeField] private PuzzleSystem puzzle;
+
     [Header("Key")]
     [SerializeField] private KeyPickup key;
     [SerializeField] private Transform[] keySpawnPoints;
@@ -60,7 +64,7 @@ public class EscapeGameManager : MonoBehaviour
     public Transform Player { get; private set; }
     public bool IsOver => escaping || caught;
 
-    public bool CanInteractWithPuzzle => !openingInProgress && !IsOver;
+    public bool CanInteractWithPuzzle => !openingInProgress && !externalPaused && !IsOver;
 
     private TextMeshProUGUI objectiveText;
     private TextMeshProUGUI promptText;
@@ -80,8 +84,21 @@ public class EscapeGameManager : MonoBehaviour
     private bool escaping;
     private bool caught;
     private bool openingInProgress = true;
-    private PuzzleSystem puzzle;
     private bool waitingForPuzzle;
+    private bool externalPaused;
+    private bool extMoveWasEnabled;
+    private bool extStepsWasEnabled;
+    private bool extPickWasEnabled;
+    private bool extPauseWasEnabled;
+    private bool extMonsterWasEnabled;
+    private bool extAgentWasStopped;
+    private bool extAgentSaved;
+    private MonsterAI extPausedMonster;
+    private NavMeshAgent extPausedAgent;
+    private ChildPlayerController extPausedMovement;
+    private ChildFootsteps extPausedSteps;
+    private PickUpScript extPausedPickup;
+    private PauseMenu extPausedMenu;
 
     // Remember the gameplay settings during the opening.
     private ChildPlayerController openingMovement;
@@ -128,8 +145,8 @@ public class EscapeGameManager : MonoBehaviour
         }
         if (Player != null && Player.gameObject.activeInHierarchy)
             SetUpPlayer();
-        puzzle = FindFirstObjectByType<PuzzleSystem>();
-        waitingForPuzzle = puzzle != null && puzzle.isActiveAndEnabled;
+        ResolveProgressionPuzzles();
+        waitingForPuzzle = puzzle != null && puzzle.isActiveAndEnabled && !puzzle.IsSolved;
         if (waitingForPuzzle && key != null)
             key.gameObject.SetActive(false);
         else
@@ -147,7 +164,9 @@ public class EscapeGameManager : MonoBehaviour
     {
         if (hospitalAmbience != null)
         {
-            float target = puzzle != null && puzzle.IsOpen ? puzzleAmbienceFactor : 1f;
+            bool anyOpen = (puzzle != null && puzzle.IsOpen) ||
+                           (paperPuzzle != null && paperPuzzle.IsOpen);
+            float target = anyOpen ? puzzleAmbienceFactor : 1f;
             hospitalAmbience.volume = Mathf.MoveTowards(hospitalAmbience.volume,
                 ambienceVolume * target, ambienceVolume * 4f * Time.unscaledDeltaTime);
         }
@@ -186,10 +205,15 @@ public class EscapeGameManager : MonoBehaviour
     {
         PlaySound(doorLockedSound, 0.7f);
 
-        ShowMessage(
-            waitingForPuzzle ? "It's locked. Find the glowing Post-it first." : "It's locked. There must be a key somewhere...",
-            3f
-        );
+        string msg;
+        if (paperPuzzle != null && paperPuzzle.isActiveAndEnabled && !paperPuzzle.IsSolved)
+            msg = "It's locked. Find the torn paper note on Floor 2 first.";
+        else if (waitingForPuzzle)
+            msg = "It's locked. Find and solve the key Post-It in the Cafeteria first.";
+        else
+            msg = "It's locked. Search Floor 1 (Radiology or rooms) for the key...";
+
+        ShowMessage(msg, 3f);
     }
 
     public void OnExitOpened()
@@ -224,10 +248,12 @@ public class EscapeGameManager : MonoBehaviour
             }
             else
             {
+                bedWakeUpIntro.OnPowerOutage += HandleOpeningPowerOutage;
                 // Wait one frame for BedWakeUpIntro.Start() to begin, then wait until it finishes.
                 yield return null;
                 while (bedWakeUpIntro.IsPlaying)
                     yield return null;
+                bedWakeUpIntro.OnPowerOutage -= HandleOpeningPowerOutage;
             }
 
             // Re-resolve Player now that BedWakeUpIntro has activated ChildPlayer.
@@ -302,7 +328,7 @@ public class EscapeGameManager : MonoBehaviour
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
 
-        SetObjective(waitingForPuzzle ? "Find the glowing Post-it" : "Find the key to the front door");
+        SetObjective(GetOpeningObjectiveText());
 
         // Start the horror audio when the nightmare begins.
         StartAmbience();
@@ -325,10 +351,12 @@ public class EscapeGameManager : MonoBehaviour
                 yield break;
         }
 
-        ShowMessage(
-            waitingForPuzzle ? "F toggles your flashlight. Find the glowing Post-it and press E." : "F toggles your flashlight. Find the key and get out.",
-            4f
-        );
+        string wakeHint = (paperPuzzle != null && paperPuzzle.isActiveAndEnabled && !paperPuzzle.IsSolved)
+            ? "F toggles your flashlight. Find the torn paper note on Floor 2 and press E."
+            : (waitingForPuzzle
+                ? "F toggles your flashlight. Find the glowing Post-It in the Cafeteria and press E."
+                : "F toggles your flashlight. Find the key and get out.");
+        ShowMessage(wakeHint, 4f);
 
         yield return new WaitForSeconds(6f);
 
@@ -486,8 +514,141 @@ public class EscapeGameManager : MonoBehaviour
 
         PlaceKey();
         key.gameObject.SetActive(true);
-        SetObjective("Find the key to the front door");
-        ShowMessage("A key has appeared somewhere in the hospital!", 4f);
+        SetObjective("Find the key on Floor 1");
+        ShowMessage("The key has appeared downstairs on Floor 1!", 4f);
+    }
+
+    private void ResolveProgressionPuzzles()
+    {
+        PuzzleSystem[] allPuzzles = FindObjectsByType<PuzzleSystem>(FindObjectsInactive.Include);
+        if (puzzle == null)
+        {
+            foreach (PuzzleSystem candidate in allPuzzles)
+            {
+                if (candidate != null && candidate != paperPuzzle && candidate.isActiveAndEnabled)
+                {
+                    puzzle = candidate;
+                    break;
+                }
+            }
+            if (puzzle == null && allPuzzles.Length > 0)
+                puzzle = allPuzzles[0];
+        }
+
+        if (paperPuzzle == null)
+        {
+            foreach (PuzzleSystem candidate in allPuzzles)
+            {
+                if (candidate != null && candidate != puzzle && candidate.isActiveAndEnabled)
+                {
+                    paperPuzzle = candidate;
+                    break;
+                }
+            }
+        }
+    }
+
+    private string GetOpeningObjectiveText()
+    {
+        if (paperPuzzle != null && paperPuzzle.isActiveAndEnabled && !paperPuzzle.IsSolved)
+            return "Find the torn paper note";
+        if (waitingForPuzzle)
+            return "Find the key Post-It in the Cafeteria";
+        return "Find the key to the front door";
+    }
+
+    public void SetObjectiveText(string text)
+    {
+        SetObjective(text);
+    }
+
+    public void DisplayHint(string text, float seconds)
+    {
+        ShowMessage(text, seconds);
+    }
+
+    public void ClearHint()
+    {
+        ClearMessage();
+    }
+
+    public void SetScreenFade(float alpha)
+    {
+        SetFade(alpha);
+    }
+
+    public void PlayOneShotSfx(AudioClip clip, float volume)
+    {
+        PlaySound(clip, volume);
+    }
+
+    public void SetExternalGameplayPaused(bool paused)
+    {
+        if (paused == externalPaused)
+            return;
+
+        if (paused)
+        {
+            externalPaused = true;
+
+            extPausedMovement = Player != null
+                ? Player.GetComponent<ChildPlayerController>()
+                : FindAnyObjectByType<ChildPlayerController>();
+            extMoveWasEnabled = extPausedMovement != null && extPausedMovement.enabled;
+            if (extPausedMovement != null)
+                extPausedMovement.enabled = false;
+
+            extPausedSteps = Player != null
+                ? Player.GetComponent<ChildFootsteps>()
+                : FindAnyObjectByType<ChildFootsteps>();
+            extStepsWasEnabled = extPausedSteps != null && extPausedSteps.enabled;
+            if (extPausedSteps != null)
+                extPausedSteps.enabled = false;
+
+            extPausedPickup = Player != null
+                ? Player.GetComponentInChildren<PickUpScript>()
+                : FindAnyObjectByType<PickUpScript>();
+            extPickWasEnabled = extPausedPickup != null && extPausedPickup.enabled;
+            if (extPausedPickup != null)
+                extPausedPickup.enabled = false;
+
+            extPausedMonster = FindAnyObjectByType<MonsterAI>();
+            extMonsterWasEnabled = extPausedMonster != null && extPausedMonster.enabled;
+            extPausedAgent = extPausedMonster != null ? extPausedMonster.GetComponent<NavMeshAgent>() : null;
+            extAgentSaved = false;
+            if (extPausedAgent != null && extPausedAgent.enabled && extPausedAgent.isOnNavMesh)
+            {
+                extAgentWasStopped = extPausedAgent.isStopped;
+                extPausedAgent.isStopped = true;
+                extAgentSaved = true;
+            }
+            if (extPausedMonster != null)
+                extPausedMonster.enabled = false;
+
+            if (pauseMenu == null)
+                pauseMenu = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
+            extPausedMenu = pauseMenu;
+            extPauseWasEnabled = extPausedMenu != null && extPausedMenu.enabled;
+            if (extPausedMenu != null)
+                extPausedMenu.enabled = false;
+        }
+        else
+        {
+            if (extPausedMovement != null && extMoveWasEnabled)
+                extPausedMovement.enabled = true;
+            if (extPausedSteps != null && extStepsWasEnabled)
+                extPausedSteps.enabled = true;
+            if (extPausedPickup != null && extPickWasEnabled)
+                extPausedPickup.enabled = true;
+            if (extPausedMonster != null && extMonsterWasEnabled)
+                extPausedMonster.enabled = true;
+            if (extAgentSaved && extPausedAgent != null && extPausedAgent.enabled && extPausedAgent.isOnNavMesh)
+                extPausedAgent.isStopped = extAgentWasStopped;
+            if (extPausedMenu != null && extPauseWasEnabled)
+                extPausedMenu.enabled = true;
+
+            externalPaused = false;
+        }
     }
 
     private void PlaceKey()
@@ -511,9 +672,14 @@ public class EscapeGameManager : MonoBehaviour
         }
     }
 
+    private void HandleOpeningPowerOutage()
+    {
+        StartAmbience();
+    }
+
     private void StartAmbience()
     {
-        if (ambience == null)
+        if (hospitalAmbience != null || ambience == null)
             return;
 
         AudioSource source = gameObject.AddComponent<AudioSource>();
@@ -577,6 +743,7 @@ public class EscapeGameManager : MonoBehaviour
             promptText.text = "";
 
         ClearMessage();
+        PrepareEndSequenceState();
 
         if (Player != null)
         {
@@ -670,6 +837,7 @@ public class EscapeGameManager : MonoBehaviour
 
     private IEnumerator EscapeSequence()
     {
+        PrepareEndSequenceState();
         ShowMessage("You escaped...", fadeOutTime + 2f);
 
         yield return new WaitForSeconds(0.8f);
@@ -697,6 +865,26 @@ public class EscapeGameManager : MonoBehaviour
                 $"EscapeGameManager: scene '{escapeSceneName}' " +
                 "isn't in the build settings."
             );
+        }
+    }
+
+    private void PrepareEndSequenceState()
+    {
+        if (pauseMenu == null)
+            pauseMenu = FindFirstObjectByType<PauseMenu>(FindObjectsInactive.Include);
+
+        if (pauseMenu != null)
+        {
+            if (pauseMenu.pausePanel != null) pauseMenu.pausePanel.SetActive(false);
+            if (pauseMenu.controlsPanel != null) pauseMenu.controlsPanel.SetActive(false);
+            pauseMenu.enabled = false;
+        }
+
+        if (Player != null)
+        {
+            PickUpScript pickup = Player.GetComponentInChildren<PickUpScript>();
+            if (pickup != null)
+                pickup.enabled = false;
         }
     }
 
@@ -891,6 +1079,9 @@ public class EscapeGameManager : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (bedWakeUpIntro != null)
+            bedWakeUpIntro.OnPowerOutage -= HandleOpeningPowerOutage;
+
         if (Instance == this)
             Instance = null;
     }

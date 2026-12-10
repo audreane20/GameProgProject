@@ -31,6 +31,13 @@ public class PauseMenu : MonoBehaviour
 
     private void Update()
     {
+        if (EscapeGameManager.Instance != null && EscapeGameManager.Instance.IsOver)
+            return;
+
+        // Avoid popping the pause menu over another modal state such as a puzzle HUD.
+        bool alreadyPausedExternally = Time.timeScale == 0f && (pausePanel == null || !pausePanel.activeSelf);
+        if (alreadyPausedExternally)
+            return;
 
         // GetKeyDown checks initial press not holding the key
         if (Input.GetKeyDown(KeyCode.Escape))
@@ -42,8 +49,8 @@ public class PauseMenu : MonoBehaviour
     // Public lets a UI Button call this from On Click()
     public void ResumeGame()
     {
-        controlsPanel.SetActive(false);
-        pausePanel.SetActive(false);
+        if (controlsPanel != null) controlsPanel.SetActive(false);
+        if (pausePanel != null) pausePanel.SetActive(false);
 
         Time.timeScale = 1f;
 
@@ -54,6 +61,7 @@ public class PauseMenu : MonoBehaviour
 
     public void TogglePauseMenu()
     {
+        if (pausePanel == null) return;
         // activeSelf tells whether the panel is currently active
         // ! = not so passing opposite of current state
         // if active pass false to hide it;
@@ -68,7 +76,7 @@ public class PauseMenu : MonoBehaviour
         CloseControls();
 
         // Show or hide the whole pause menu
-        pausePanel.SetActive(active);
+        if (pausePanel != null) pausePanel.SetActive(active);
 
         if (active)
         {
@@ -114,21 +122,21 @@ public class PauseMenu : MonoBehaviour
     public void OpenControls()
     {
         // Hide the normal pause-screen information
-        pauseTitle.SetActive(false);
-        resumeButton.SetActive(false);
-        controlsButton.SetActive(false);
-        mainMenuButton.SetActive(false);
+        if (pauseTitle != null) pauseTitle.SetActive(false);
+        if (resumeButton != null) resumeButton.SetActive(false);
+        if (controlsButton != null) controlsButton.SetActive(false);
+        if (mainMenuButton != null) mainMenuButton.SetActive(false);
         // Show the instructions and Back button
-        controlsPanel.SetActive(true);
+        if (controlsPanel != null) controlsPanel.SetActive(true);
     }
 
     // Return to the normal pause screen without resuming gameplay
     public void CloseControls()
     {
-        controlsPanel.SetActive(false);
-        pauseTitle.SetActive(true);
-        resumeButton.SetActive(true);
-        controlsButton.SetActive(true);
-        mainMenuButton.SetActive(true);
+        if (controlsPanel != null) controlsPanel.SetActive(false);
+        if (pauseTitle != null) pauseTitle.SetActive(true);
+        if (resumeButton != null) resumeButton.SetActive(true);
+        if (controlsButton != null) controlsButton.SetActive(true);
+        if (mainMenuButton != null) mainMenuButton.SetActive(true);
     }
 }

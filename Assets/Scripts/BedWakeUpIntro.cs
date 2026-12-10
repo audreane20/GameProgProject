@@ -105,9 +105,26 @@ public class BedWakeUpIntro : MonoBehaviour
         new DialogueLine { speaker = Speaker.You, text = "Why is it so dark in here... Maybe the power went out. I should check on the generators." }
     };
 
+    [Header("Audio: Bed Monitor & Dialogue Voices")]
+    [SerializeField] private bool playHospitalMonitorBeep = true;
+    [SerializeField] private AudioClip monitorBeepClip;
+    [SerializeField] private float monitorBeepInterval = 0.95f;
+    [SerializeField, Range(0f, 1f)] private float monitorBeepVolume = 0.22f;
+    [SerializeField] private bool stopMonitorOnPowerOutage = true;
+
+    [Space(4)]
+    [SerializeField] private bool playDialogueVoiceBlips = true;
+    [SerializeField] private AudioClip customDialogueBlip;
+    [SerializeField, Range(0f, 1f)] private float dialogueVoiceVolume = 0.26f;
+    [SerializeField] private float minVoiceBlipInterval = 0.045f;
+    [SerializeField] private float youVoicePitch = 1.05f;
+    [SerializeField] private float momVoicePitch = 1.28f;
+    [SerializeField] private float doctorVoicePitch = 0.72f;
+
     [Header("Events")]
     [SerializeField] private UnityEvent onIntroComplete;
 
+    public event Action OnPowerOutage;
     public event Action OnIntroFinished;
     public bool IsPlaying { get; private set; }
 
@@ -131,6 +148,17 @@ public class BedWakeUpIntro : MonoBehaviour
     private float pitchOffset;
     private GameObject disabledPlayerObject;
     private FlickeringLight[] pausedFlickers;
+
+    private Coroutine monitorBeepCoroutine;
+    private AudioSource monitorAudioSource;
+    private AudioClip generatedMonitorClip;
+    private AudioClip generatedMonitorPowerDownClip;
+
+    private readonly AudioSource[] voicePool = new AudioSource[4];
+    private int voicePoolIndex;
+    private AudioClip[] generatedVoiceBlips;
+    private float nextAllowedVoiceTime;
+    private Speaker currentDialogueSpeaker = Speaker.You;
 
     private void Awake()
     {
@@ -274,6 +302,10 @@ public class BedWakeUpIntro : MonoBehaviour
         cam.gameObject.SetActive(true);
         cam.enabled = true;
 
+        UniversalAdditionalCameraData camData = cam.GetUniversalAdditionalCameraData();
+        if (camData != null)
+            camData.renderPostProcessing = true;
+
         Transform camTransform = cam.transform;
         Vector3 forwardFlat;
         if (snapToBed)
@@ -314,6 +346,8 @@ public class BedWakeUpIntro : MonoBehaviour
 
         SetEyelids(0f); // 0 = closed, 1 = open
         SetBlur(1f);    // 1 = blurry, 0 = sharp
+
+        StartHospitalMonitor();
 
         // Wait until any active loading screen finishes hiding, plus a couple of frames for scene-load hitches.
         while (LoadingScreenManager.Instance != null
@@ -496,6 +530,7 @@ public class BedWakeUpIntro : MonoBehaviour
         for (int i = 0; i < dialogueLines.Length; i++)
         {
             DialogueLine line = dialogueLines[i];
+            currentDialogueSpeaker = line.speaker;
             UpdateSpeakerLabel(line.speaker);
 
             if (turnRoutine != null)
@@ -534,6 +569,11 @@ public class BedWakeUpIntro : MonoBehaviour
         // Activate horror visuals & sound right as the power cuts out.
         if (horrorVolume != null)
             horrorVolume.weight = 1f;
+
+        if (stopMonitorOnPowerOutage)
+            StopHospitalMonitor(playPowerDownCue: true);
+
+        OnPowerOutage?.Invoke();
 
         if (pausedFlickers != null)
         {
@@ -626,6 +666,7 @@ public class BedWakeUpIntro : MonoBehaviour
             for (int i = 0; i < postOutageMonologue.Length; i++)
             {
                 DialogueLine line = postOutageMonologue[i];
+                currentDialogueSpeaker = line.speaker;
                 UpdateSpeakerLabel(line.speaker);
 
                 float yaw = i == 0 ? -35f : (i == 1 ? 38f : 0f);
@@ -731,8 +772,10 @@ public class BedWakeUpIntro : MonoBehaviour
             while (timer >= charDelay && visibleChars < fullText.Length)
             {
                 timer -= charDelay;
+                char nextChar = fullText[visibleChars];
                 visibleChars++;
                 dialogueText.text = fullText.Substring(0, visibleChars);
+                PlayDialogueVoiceBlip(nextChar, currentDialogueSpeaker);
             }
 
             yield return null;
@@ -1005,8 +1048,224 @@ public class BedWakeUpIntro : MonoBehaviour
         SetBlur(to);
     }
 
+    private void StartHospitalMonitor()
+    {
+        if (!playHospitalMonitorBeep || monitorBeepCoroutine != null)
+            return;
+
+        if (monitorAudioSource == null)
+        {
+            monitorAudioSource = gameObject.AddComponent<AudioSource>();
+            monitorAudioSource.playOnAwake = false;
+            monitorAudioSource.loop = false;
+            monitorAudioSource.spatialBlend = 0f;
+            monitorAudioSource.ignoreListenerPause = false;
+        }
+
+        monitorBeepCoroutine = StartCoroutine(HospitalMonitorLoop());
+    }
+
+    private void StopHospitalMonitor(bool playPowerDownCue)
+    {
+        if (monitorBeepCoroutine != null)
+        {
+            StopCoroutine(monitorBeepCoroutine);
+            monitorBeepCoroutine = null;
+        }
+
+        if (monitorAudioSource != null)
+        {
+            monitorAudioSource.Stop();
+            if (playPowerDownCue)
+            {
+                if (generatedMonitorPowerDownClip == null)
+                    generatedMonitorPowerDownClip = CreateMonitorPowerDownClip();
+                if (generatedMonitorPowerDownClip != null)
+                    monitorAudioSource.PlayOneShot(generatedMonitorPowerDownClip, monitorBeepVolume * 0.85f);
+            }
+        }
+    }
+
+    private IEnumerator HospitalMonitorLoop()
+    {
+        if (monitorBeepClip == null && generatedMonitorClip == null)
+            generatedMonitorClip = CreateMonitorBeepClip();
+
+        AudioClip clip = monitorBeepClip != null ? monitorBeepClip : generatedMonitorClip;
+        // Brief pause before first steady ECG beep inside dark/waking moment.
+        yield return WaitClamped(0.35f);
+
+        while (IsPlaying)
+        {
+            if (monitorAudioSource != null && clip != null)
+                monitorAudioSource.PlayOneShot(clip, monitorBeepVolume);
+
+            yield return WaitClamped(Mathf.Max(0.35f, monitorBeepInterval));
+        }
+    }
+
+    private void EnsureDialogueVoicePool()
+    {
+        if (voicePool[0] != null)
+            return;
+
+        for (int i = 0; i < voicePool.Length; i++)
+        {
+            AudioSource src = gameObject.AddComponent<AudioSource>();
+            src.playOnAwake = false;
+            src.loop = false;
+            src.spatialBlend = 0f;
+            src.volume = dialogueVoiceVolume;
+            voicePool[i] = src;
+        }
+
+        if (customDialogueBlip == null && generatedVoiceBlips == null)
+            generatedVoiceBlips = CreateVoiceBlipSet();
+    }
+
+    private void PlayDialogueVoiceBlip(char character, Speaker speaker)
+    {
+        if (!playDialogueVoiceBlips || !char.IsLetterOrDigit(character))
+            return;
+
+        float now = Time.unscaledTime;
+        if (now < nextAllowedVoiceTime)
+            return;
+        nextAllowedVoiceTime = now + Mathf.Max(0.02f, minVoiceBlipInterval);
+
+        EnsureDialogueVoicePool();
+
+        AudioClip clip;
+        if (customDialogueBlip != null)
+        {
+            clip = customDialogueBlip;
+        }
+        else if (generatedVoiceBlips != null && generatedVoiceBlips.Length > 0)
+        {
+            int idx = Mathf.Abs(character) % generatedVoiceBlips.Length;
+            clip = generatedVoiceBlips[idx];
+        }
+        else
+        {
+            return;
+        }
+
+        float basePitch = speaker == Speaker.Mom
+            ? momVoicePitch
+            : (speaker == Speaker.Doctor ? doctorVoicePitch : youVoicePitch);
+
+        // Animal Crossing-style per-letter inflection based on character index + light organic jitter.
+        float letterStep = ((Mathf.Abs(char.ToUpperInvariant(character) - 'A') % 7) - 3) * 0.032f;
+        float jitter = UnityEngine.Random.Range(-0.035f, 0.035f);
+
+        AudioSource src = voicePool[voicePoolIndex];
+        voicePoolIndex = (voicePoolIndex + 1) % voicePool.Length;
+
+        if (src != null)
+        {
+            src.Stop();
+            src.clip = clip;
+            src.volume = dialogueVoiceVolume;
+            src.pitch = Mathf.Clamp(basePitch + letterStep + jitter, 0.55f, 1.85f);
+            src.Play();
+        }
+    }
+
+    private static AudioClip CreateMonitorBeepClip()
+    {
+        const int sampleRate = 44100;
+        const float duration = 0.115f;
+        int samples = Mathf.RoundToInt(sampleRate * duration);
+        float[] data = new float[samples];
+
+        const float freq = 784f; // Classic hospital ECG G5 tone
+        int attackSamples = Mathf.RoundToInt(sampleRate * 0.008f);
+        int releaseSamples = Mathf.RoundToInt(sampleRate * 0.028f);
+
+        for (int i = 0; i < samples; i++)
+        {
+            float t = (float)i / sampleRate;
+            float env = 1f;
+            if (i < attackSamples)
+                env = 0.5f - 0.5f * Mathf.Cos(Mathf.PI * i / attackSamples);
+            else if (i > samples - releaseSamples)
+                env = 0.5f + 0.5f * Mathf.Cos(Mathf.PI * (i - (samples - releaseSamples)) / releaseSamples);
+
+            float wave = Mathf.Sin(2f * Mathf.PI * freq * t) * 0.92f +
+                         Mathf.Sin(4f * Mathf.PI * freq * t) * 0.08f;
+            data[i] = wave * env * 0.65f;
+        }
+
+        AudioClip clip = AudioClip.Create("HospitalMonitorBeep", samples, 1, sampleRate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    private static AudioClip CreateMonitorPowerDownClip()
+    {
+        const int sampleRate = 44100;
+        const float duration = 0.34f;
+        int samples = Mathf.RoundToInt(sampleRate * duration);
+        float[] data = new float[samples];
+
+        float phase = 0f;
+        for (int i = 0; i < samples; i++)
+        {
+            float n = (float)i / samples;
+            float freq = Mathf.Lerp(740f, 150f, n * n);
+            phase += 2f * Mathf.PI * freq / sampleRate;
+            float env = Mathf.Sin(Mathf.Min(1f, n * 16f) * Mathf.PI * 0.5f) * Mathf.Pow(1f - n, 1.4f);
+            data[i] = Mathf.Sin(phase) * env * 0.55f;
+        }
+
+        AudioClip clip = AudioClip.Create("HospitalMonitorPowerOff", samples, 1, sampleRate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    private static AudioClip[] CreateVoiceBlipSet()
+    {
+        // Four soft syllabic vowel/consonant contours for warm Animalese-style speech blips.
+        float[] startMult = { 0.96f, 1.05f, 1.00f, 0.92f };
+        float[] endMult = { 1.08f, 0.95f, 1.03f, 1.06f };
+        const int sampleRate = 44100;
+        const float duration = 0.048f;
+        int samples = Mathf.RoundToInt(sampleRate * duration);
+
+        AudioClip[] clips = new AudioClip[startMult.Length];
+        for (int v = 0; v < startMult.Length; v++)
+        {
+            float[] data = new float[samples];
+            float phase = 0f;
+            const float baseFreq = 320f;
+
+            for (int i = 0; i < samples; i++)
+            {
+                float n = (float)i / samples;
+                float freq = baseFreq * Mathf.Lerp(startMult[v], endMult[v], n);
+                phase += 2f * Mathf.PI * freq / sampleRate;
+
+                // Soft vocal chord + subtle formant harmonics
+                float tone = Mathf.Sin(phase) * 0.65f +
+                             Mathf.Sin(phase * 2f) * 0.24f +
+                             Mathf.Sin(phase * 3f) * 0.11f;
+
+                float attack = Mathf.Clamp01(n / 0.14f);
+                float decay = Mathf.Pow(1f - n, 0.75f);
+                data[i] = tone * attack * decay * 0.60f;
+            }
+
+            AudioClip clip = AudioClip.Create("DialogueVoiceBlip_" + v, samples, 1, sampleRate, false);
+            clip.SetData(data, 0);
+            clips[v] = clip;
+        }
+
+        return clips;
+    }
+
     private void CleanupEffects()
     {
+        StopHospitalMonitor(playPowerDownCue: false);
         if (overlayCanvas != null)
             Destroy(overlayCanvas.gameObject);
         if (blurVolume != null)

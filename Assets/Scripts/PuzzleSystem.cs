@@ -19,6 +19,14 @@ public class PuzzleSystem : MonoBehaviour
     [Header("Post-it Settings")]
     [SerializeField] private GameObject puzzlePostIt;
     [SerializeField] private Transform postItSpawnPoints;
+    [SerializeField] private bool overrideVisualWithPostIt = true;
+    [SerializeField] private bool useCustomPaperMesh;
+    [SerializeField] private Material customPaperMaterial;
+    [SerializeField] private string interactPrompt = "Press E to solve the puzzle";
+
+    [Header("Progression")]
+    [SerializeField] private PuzzleSystem prerequisitePuzzle;
+    [SerializeField] private string prerequisiteLockedPrompt = "Inspect the hospital paper clue first";
 
     [Header("Mini-Games")]
     [SerializeField] private GameObject connectTheDotsHUD;
@@ -29,6 +37,10 @@ public class PuzzleSystem : MonoBehaviour
     [Header("Events")]
     [SerializeField]
     private UnityEvent onPuzzleCompleted =
+        new UnityEvent();
+
+    [SerializeField]
+    private UnityEvent onPuzzleClosed =
         new UnityEvent();
 
     private GameObject currentPuzzle;
@@ -44,6 +56,11 @@ public class PuzzleSystem : MonoBehaviour
 
     public bool IsSolved => puzzleSolved;
     public bool IsOpen => puzzleOpen;
+
+    private void Awake()
+    {
+        ApplyCollectibleVisual();
+    }
 
     private void Start()
     {
@@ -105,7 +122,13 @@ public class PuzzleSystem : MonoBehaviour
             }
         }
 
-        gm.ShowPrompt("Press E to solve the puzzle");
+        if (prerequisitePuzzle != null && !prerequisitePuzzle.IsSolved)
+        {
+            gm.ShowPrompt(prerequisiteLockedPrompt);
+            return;
+        }
+
+        gm.ShowPrompt(interactPrompt);
 
         if (Input.GetKeyDown(KeyCode.E))
         {
@@ -157,15 +180,53 @@ public class PuzzleSystem : MonoBehaviour
         }
 
         puzzlePostIt.transform.SetPositionAndRotation(spawnPos, spawnRot);
+        ApplyCollectibleVisual();
         EnsurePostItTexture();
         puzzlePostIt.SetActive(true);
 
         Debug.Log("Post-it spawned at " + selectedPoint.name);
     }
 
+    public void ApplyCollectibleVisual()
+    {
+        if (!useCustomPaperMesh || puzzlePostIt == null)
+            return;
+
+        Mesh resolvedMesh = null;
+#if UNITY_EDITOR
+        resolvedMesh = UnityEditor.AssetDatabase.LoadAssetAtPath<Mesh>(PaperCollectibleVisual.DefaultPaperMeshAssetPath);
+#endif
+        if (resolvedMesh != null && !PaperMeshBuilder.HasValidFrontNormals(resolvedMesh))
+            resolvedMesh = null;
+        if (resolvedMesh == null)
+            resolvedMesh = PaperMeshBuilder.GetOrCreateRuntimeMesh();
+
+        MeshFilter mf = puzzlePostIt.GetComponentInChildren<MeshFilter>(true);
+        if (mf != null && mf.sharedMesh != resolvedMesh)
+            mf.sharedMesh = resolvedMesh;
+
+        Material resolvedMat = customPaperMaterial;
+#if UNITY_EDITOR
+        if (resolvedMat == null)
+            resolvedMat = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(PaperCollectibleVisual.DefaultPaperMaterialPath);
+#endif
+        Renderer rend = puzzlePostIt.GetComponentInChildren<Renderer>(true);
+        if (rend != null && resolvedMat != null && rend.sharedMaterial != resolvedMat)
+            rend.sharedMaterial = resolvedMat;
+
+        puzzlePostIt.transform.localScale = Vector3.one;
+
+        BoxCollider box = puzzlePostIt.GetComponentInChildren<BoxCollider>(true);
+        if (box != null)
+        {
+            box.center = new Vector3(0f, 0f, 0.006f);
+            box.size = new Vector3(PaperMeshBuilder.SheetWidth, PaperMeshBuilder.SheetHeight, 0.045f);
+        }
+    }
+
     private void EnsurePostItTexture()
     {
-        if (puzzlePostIt == null)
+        if (!overrideVisualWithPostIt || puzzlePostIt == null)
             return;
 
         Renderer rend = puzzlePostIt.GetComponentInChildren<Renderer>();
@@ -317,6 +378,8 @@ public class PuzzleSystem : MonoBehaviour
         Time.timeScale = previousTimeScale;
         Cursor.lockState = previousCursorLock;
         Cursor.visible = previousCursorVisible;
+
+        onPuzzleClosed.Invoke();
     }
 
     private void OnDisable()

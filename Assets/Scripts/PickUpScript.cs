@@ -1,146 +1,335 @@
-﻿using System.Collections;
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 public class PickUpScript : MonoBehaviour
 {
     public GameObject player;
     public Transform holdPos;
-    //if you copy from below this point, you are legally required to like the video
-    public float throwForce = 500f; //force at which the object is thrown at
-    public float pickUpRange = 5f; //how far the player can pickup the object from
-    private float rotationSensitivity = 1f; //how fast/slow the object is rotated in relation to mouse movement
-    private GameObject heldObj; //object which we pick up
-    private Rigidbody heldObjRb; //rigidbody of object we pick up
-    private bool canDrop = true; //this is needed so we don't throw/drop object when rotating the object
-    private int LayerNumber; //layer index
+    public float throwForce = 500f;
+    public float pickUpRange = 5f;
+    [SerializeField] private float rotationSensitivity = 1f;
+    [SerializeField] private bool showPrompts = true;
+    [SerializeField] private bool autoAddDistractorIfMissing = true;
 
-    //Reference to script which includes mouse movement of player (looking around)
-    //we want to disable the player looking around when rotating the object
-    //example below 
-    //MouseLookScript mouseLookScript;
-    void Start()
+    private GameObject heldObj;
+    private Rigidbody heldObjRb;
+    private Collider[] heldColliders = System.Array.Empty<Collider>();
+    private Collider[] playerColliders = System.Array.Empty<Collider>();
+    private readonly List<(Transform tf, int layer)> savedLayers = new List<(Transform, int)>();
+    private CollisionDetectionMode savedCollisionMode = CollisionDetectionMode.Discrete;
+
+    private bool canDrop = true;
+    private int holdLayerIndex = -1;
+
+    private void Start()
     {
-        LayerNumber = LayerMask.NameToLayer("HoldLayer"); //if your holdLayer is named differently make sure to change this ""
+        holdLayerIndex = LayerMask.NameToLayer("HoldLayer");
+        if (holdLayerIndex < 0)
+            holdLayerIndex = 0;
 
-        //mouseLookScript = player.GetComponent<MouseLookScript>();
+        if (player == null)
+        {
+            ChildPlayerController controller = GetComponentInParent<ChildPlayerController>();
+            if (controller != null)
+                player = controller.gameObject;
+        }
+
+        if (player != null)
+            playerColliders = player.GetComponentsInChildren<Collider>(true);
     }
-    void Update()
+
+    private void Update()
     {
         if (Time.timeScale == 0f)
             return;
 
-        if (Input.GetKeyDown(KeyCode.E)) //change E to whichever key you want to press to pick up
+        EscapeGameManager gm = EscapeGameManager.Instance;
+        if (gm != null && (!gm.CanInteractWithPuzzle || gm.IsOver))
+            return;
+
+        if (heldObj == null)
         {
-            if (heldObj == null) //if currently not holding anything
-            {
-                //perform raycast to check if player is looking at object within pickuprange
-                RaycastHit hit;
-                if (Physics.Raycast(transform.position, transform.TransformDirection(Vector3.forward), out hit, pickUpRange))
-                {
-                    //make sure pickup tag is attached
-                    if (hit.transform.gameObject.tag == "canPickUp")
-                    {
-                        //pass in object hit into the PickUpObject function
-                        PickUpObject(hit.transform.gameObject);
-                    }
-                }
-            }
-            else
-            {
-                if(canDrop == true)
-                {
-                    StopClipping(); //prevents object from clipping through walls
-                    DropObject();
-                }
-            }
+            GameObject target = RaycastPickUpTarget();
+            if (target != null && showPrompts && gm != null)
+                gm.ShowPrompt("Press E to pick up");
+
+            if (Input.GetKeyDown(KeyCode.E) && target != null)
+                PickUpObject(target);
         }
-        if (heldObj != null) //if player is holding object
+        else
         {
-            MoveObject(); //keep object position at holdPos
+            MoveObject();
             RotateObject();
-            if (Input.GetKeyDown(KeyCode.Mouse0) && canDrop == true) //Mous0 (leftclick) is used to throw, change this if you want another button to be used)
+
+            if (showPrompts && gm != null)
+                gm.ShowPrompt("[Left Click] Throw  |  [E] Drop  |  [R] Rotate");
+
+            if (canDrop && Input.GetKeyDown(KeyCode.Mouse0))
             {
                 StopClipping();
                 ThrowObject();
             }
-
+            else if (canDrop && Input.GetKeyDown(KeyCode.E))
+            {
+                StopClipping();
+                DropObject();
+            }
         }
     }
-    void PickUpObject(GameObject pickUpObj)
+
+    private GameObject RaycastPickUpTarget()
     {
-        if (pickUpObj.GetComponent<Rigidbody>()) //make sure the object has a RigidBody
+        RaycastHit[] hits = Physics.RaycastAll(
+            transform.position,
+            transform.forward,
+            pickUpRange,
+            Physics.DefaultRaycastLayers,
+            QueryTriggerInteraction.Ignore);
+
+        if (hits == null || hits.Length == 0)
+            return null;
+
+        System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+
+        for (int i = 0; i < hits.Length; i++)
         {
-            heldObj = pickUpObj; //assign heldObj to the object that was hit by the raycast (no longer == null)
-            heldObjRb = pickUpObj.GetComponent<Rigidbody>(); //assign Rigidbody
-            heldObjRb.isKinematic = true;
-            heldObjRb.transform.parent = holdPos.transform; //parent object to holdposition
-            heldObj.layer = LayerNumber; //change the object layer to the holdLayer
-            //make sure object doesnt collide with player, it can cause weird bugs
-            Physics.IgnoreCollision(heldObj.GetComponent<Collider>(), player.GetComponent<Collider>(), true);
+            Collider col = hits[i].collider;
+            if (col == null || IsPlayerCollider(col))
+                continue;
+
+            GameObject candidate = ResolvePickUpRoot(col);
+            // Stop at the first non-player solid collider so we cannot grab items through walls.
+            return candidate;
         }
+
+        return null;
     }
-    void DropObject()
+
+    private static GameObject ResolvePickUpRoot(Collider col)
     {
-        //re-enable collision with player
-        Physics.IgnoreCollision(heldObj.GetComponent<Collider>(), player.GetComponent<Collider>(), false);
-        heldObj.layer = 0; //object assigned back to default layer
-        heldObjRb.isKinematic = false;
-        heldObj.transform.parent = null; //unparent object
-        heldObj = null; //undefine game object
-    }
-    void MoveObject()
-    {
-        //keep object position the same as the holdPosition position
-        heldObj.transform.position = holdPos.transform.position;
-    }
-    void RotateObject()
-    {
-        if (Input.GetKey(KeyCode.R))//hold R key to rotate, change this to whatever key you want
+        Rigidbody rb = col.attachedRigidbody;
+        if (rb != null)
         {
-            canDrop = false; //make sure throwing can't occur during rotating
+            if (rb.gameObject.CompareTag("canPickUp") ||
+                col.gameObject.CompareTag("canPickUp") ||
+                rb.GetComponent<ObjectAIDistractor>() != null)
+            {
+                return rb.gameObject;
+            }
+        }
 
-            //disable player being able to look around
-            //mouseLookScript.verticalSensitivity = 0f;
-            //mouseLookScript.lateralSensitivity = 0f;
+        Transform cur = col.transform;
+        while (cur != null)
+        {
+            if (cur.CompareTag("canPickUp") || cur.GetComponent<ObjectAIDistractor>() != null)
+            {
+                if (cur.GetComponent<Rigidbody>() != null)
+                    return cur.gameObject;
+                break;
+            }
+            cur = cur.parent;
+        }
 
-            float XaxisRotation = Input.GetAxis("Mouse X") * rotationSensitivity;
-            float YaxisRotation = Input.GetAxis("Mouse Y") * rotationSensitivity;
-            //rotate the object depending on mouse X-Y Axis
-            heldObj.transform.Rotate(Vector3.down, XaxisRotation);
-            heldObj.transform.Rotate(Vector3.right, YaxisRotation);
+        return null;
+    }
+
+    private bool IsPlayerCollider(Collider col)
+    {
+        if (player != null && col.transform.IsChildOf(player.transform))
+            return true;
+
+        for (int i = 0; i < playerColliders.Length; i++)
+        {
+            if (playerColliders[i] == col)
+                return true;
+        }
+
+        return false;
+    }
+
+    private bool IsHeldCollider(Collider col)
+    {
+        for (int i = 0; i < heldColliders.Length; i++)
+        {
+            if (heldColliders[i] == col)
+                return true;
+        }
+        return false;
+    }
+
+    private void PickUpObject(GameObject pickUpObj)
+    {
+        if (pickUpObj == null || holdPos == null)
+            return;
+
+        Rigidbody rb = pickUpObj.GetComponent<Rigidbody>();
+        if (rb == null)
+            return;
+
+        heldObj = pickUpObj;
+        heldObjRb = rb;
+        savedCollisionMode = rb.collisionDetectionMode;
+
+        if (!rb.isKinematic)
+        {
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+        }
+        rb.isKinematic = true;
+        heldObj.transform.SetParent(holdPos, true);
+        heldObj.transform.position = holdPos.position;
+
+        SaveAndSetLayers(heldObj.transform, holdLayerIndex);
+
+        heldColliders = heldObj.GetComponentsInChildren<Collider>(true);
+        SetIgnorePlayerCollisions(true);
+    }
+
+    private void DropObject()
+    {
+        if (heldObj == null)
+            return;
+
+        ReleaseHeldObject();
+        heldObj = null;
+        heldObjRb = null;
+        heldColliders = System.Array.Empty<Collider>();
+    }
+
+    private void MoveObject()
+    {
+        if (heldObj != null && holdPos != null)
+            heldObj.transform.position = holdPos.position;
+    }
+
+    private void RotateObject()
+    {
+        if (Input.GetKey(KeyCode.R))
+        {
+            canDrop = false;
+            float xAxisRotation = Input.GetAxis("Mouse X") * rotationSensitivity * 4f;
+            float yAxisRotation = Input.GetAxis("Mouse Y") * rotationSensitivity * 4f;
+            heldObj.transform.Rotate(Vector3.down, xAxisRotation, Space.World);
+            heldObj.transform.Rotate(transform.right, yAxisRotation, Space.World);
         }
         else
         {
-            //re-enable player being able to look around
-            //mouseLookScript.verticalSensitivity = originalvalue;
-            //mouseLookScript.lateralSensitivity = originalvalue;
             canDrop = true;
         }
     }
-    void ThrowObject()
+
+    private void ThrowObject()
     {
-        //same as drop function, but add force to object before undefining it
-        Physics.IgnoreCollision(heldObj.GetComponent<Collider>(), player.GetComponent<Collider>(), false);
-        heldObj.layer = 0;
-        heldObjRb.isKinematic = false;
-        heldObj.transform.parent = null;
-        heldObjRb.AddForce(transform.forward * throwForce);
+        if (heldObj == null || heldObjRb == null)
+            return;
+
+        GameObject thrownObj = heldObj;
+        Rigidbody thrownRb = heldObjRb;
+
+        if (autoAddDistractorIfMissing && thrownObj.GetComponent<ObjectAIDistractor>() == null)
+            thrownObj.AddComponent<ObjectAIDistractor>();
+
+        ReleaseHeldObject();
+
+        // Launch cleanly regardless of prop mass so light & heavy props throw consistently.
+        float launchSpeed = Mathf.Clamp(throwForce / 42f, 6f, 20f);
+        Vector3 launchDir = (transform.forward + Vector3.up * 0.14f).normalized;
+        thrownRb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        thrownRb.linearVelocity = launchDir * launchSpeed;
+        thrownRb.angularVelocity = Random.insideUnitSphere * 3.5f;
+
         heldObj = null;
+        heldObjRb = null;
+        heldColliders = System.Array.Empty<Collider>();
     }
-    void StopClipping() //function only called when dropping/throwing
+
+    private void ReleaseHeldObject()
     {
-        var clipRange = Vector3.Distance(heldObj.transform.position, transform.position); //distance from holdPos to the camera
-        //have to use RaycastAll as object blocks raycast in center screen
-        //RaycastAll returns array of all colliders hit within the cliprange
-        RaycastHit[] hits;
-        hits = Physics.RaycastAll(transform.position, transform.TransformDirection(Vector3.forward), clipRange);
-        //if the array length is greater than 1, meaning it has hit more than just the object we are carrying
-        if (hits.Length > 1)
+        SetIgnorePlayerCollisions(false);
+        RestoreSavedLayers();
+
+        if (heldObjRb != null)
         {
-            //change object position to camera position 
-            heldObj.transform.position = transform.position + new Vector3(0f, -0.5f, 0f); //offset slightly downward to stop object dropping above player 
-            //if your player is small, change the -0.5f to a smaller number (in magnitude) ie: -0.1f
+            heldObjRb.isKinematic = false;
+            heldObjRb.collisionDetectionMode = savedCollisionMode;
         }
+
+        if (heldObj != null)
+            heldObj.transform.SetParent(null, true);
+    }
+
+    private void StopClipping()
+    {
+        if (heldObj == null)
+            return;
+
+        float clipRange = Vector3.Distance(heldObj.transform.position, transform.position);
+        RaycastHit[] hits = Physics.RaycastAll(
+            transform.position,
+            transform.forward,
+            clipRange,
+            Physics.DefaultRaycastLayers,
+            QueryTriggerInteraction.Ignore);
+
+        float nearestWall = float.MaxValue;
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Collider col = hits[i].collider;
+            if (col == null || IsPlayerCollider(col) || IsHeldCollider(col))
+                continue;
+
+            if (hits[i].distance < nearestWall)
+                nearestWall = hits[i].distance;
+        }
+
+        if (nearestWall < float.MaxValue)
+        {
+            float safeDist = Mathf.Max(0.25f, nearestWall - 0.25f);
+            heldObj.transform.position = transform.position + transform.forward * safeDist;
+        }
+    }
+
+    private void SaveAndSetLayers(Transform root, int targetLayer)
+    {
+        savedLayers.Clear();
+        Transform[] all = root.GetComponentsInChildren<Transform>(true);
+        for (int i = 0; i < all.Length; i++)
+        {
+            savedLayers.Add((all[i], all[i].gameObject.layer));
+            all[i].gameObject.layer = targetLayer;
+        }
+    }
+
+    private void RestoreSavedLayers()
+    {
+        for (int i = 0; i < savedLayers.Count; i++)
+        {
+            if (savedLayers[i].tf != null)
+                savedLayers[i].tf.gameObject.layer = savedLayers[i].layer;
+        }
+        savedLayers.Clear();
+    }
+
+    private void SetIgnorePlayerCollisions(bool ignore)
+    {
+        for (int i = 0; i < heldColliders.Length; i++)
+        {
+            Collider hc = heldColliders[i];
+            if (hc == null)
+                continue;
+
+            for (int j = 0; j < playerColliders.Length; j++)
+            {
+                Collider pc = playerColliders[j];
+                if (pc != null)
+                    Physics.IgnoreCollision(hc, pc, ignore);
+            }
+        }
+    }
+
+    private void OnDisable()
+    {
+        if (heldObj != null)
+            DropObject();
     }
 }
