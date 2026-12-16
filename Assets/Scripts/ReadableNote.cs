@@ -105,7 +105,7 @@ public class ReadableNote : MonoBehaviour
         noteOpen = false;
         notePanel.SetActive(false);
 
-        // Show the prompt again only if still near the note
+        // Show the prompt again only if still close to the note
         readPrompt.SetActive(playerNearby);
 
         // Restore the previous mouse settings
