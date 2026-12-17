@@ -24,6 +24,13 @@ public class EscapeGameManager : MonoBehaviour
     [SerializeField] private PuzzleSystem paperPuzzle;
     [SerializeField] private PuzzleSystem puzzle;
 
+    [Header("Four Puzzle Progression (Hospital)")]
+    [SerializeField] private bool useFourPuzzleProgression;
+    [SerializeField] private PuzzleSystem hangmanPuzzle;
+    [SerializeField] private PuzzleSystem wordlePuzzle;
+    [SerializeField] private GameObject staircaseBlockers;
+    [SerializeField] private ElevatorCodeLock elevatorCodeLock;
+
     // The key can appear at any of the spawn points assigned in the Inspector
     [Header("Key")]
     [SerializeField] private KeyPickup key;
@@ -101,6 +108,7 @@ public class EscapeGameManager : MonoBehaviour
     private bool caught;
     private bool openingInProgress = true;
     private bool waitingForPuzzle;
+    private bool keySpawnFailed;
     private bool externalPaused;
     private bool extMoveWasEnabled;
     private bool extStepsWasEnabled;
@@ -162,8 +170,22 @@ public class EscapeGameManager : MonoBehaviour
         }
         if (Player != null && Player.gameObject.activeInHierarchy)
             SetUpPlayer();
-        ResolveProgressionPuzzles();
-        waitingForPuzzle = puzzle != null && puzzle.isActiveAndEnabled && !puzzle.IsSolved;
+        if (useFourPuzzleProgression)
+        {
+            // The existing Puzzle field is the cafeteria Word Search in this layout.
+            waitingForPuzzle = true;
+            if (paperPuzzle == null || puzzle == null || hangmanPuzzle == null ||
+                staircaseBlockers == null || elevatorCodeLock == null)
+                Debug.LogWarning("Finish assigning the four-puzzle progression references.", this);
+
+            if (elevatorCodeLock != null)
+                elevatorCodeLock.ConfigureHangmanPuzzle(hangmanPuzzle);
+        }
+        else
+        {
+            ResolveProgressionPuzzles();
+            waitingForPuzzle = puzzle != null && puzzle.isActiveAndEnabled && !puzzle.IsSolved;
+        }
         // Keep the key hidden until the player solves the puzzle
         if (waitingForPuzzle && key != null)
             key.gameObject.SetActive(false);
@@ -184,14 +206,17 @@ public class EscapeGameManager : MonoBehaviour
         if (hospitalAmbience != null)
         {
             bool anyOpen = (puzzle != null && puzzle.IsOpen) ||
-                           (paperPuzzle != null && paperPuzzle.IsOpen);
+                           (paperPuzzle != null && paperPuzzle.IsOpen) ||
+                           (hangmanPuzzle != null && hangmanPuzzle.IsOpen) ||
+                           (wordlePuzzle != null && wordlePuzzle.IsOpen) ||
+                           (elevatorCodeLock != null && elevatorCodeLock.IsKeypadOpen);
             float target = anyOpen ? puzzleAmbienceFactor : 1f;
             hospitalAmbience.volume = Mathf.MoveTowards(hospitalAmbience.volume,
                 ambienceVolume * target, ambienceVolume * 4f * Time.unscaledDeltaTime);
         }
 
         // Also works when a prefab is placed without a scene event reference
-        if (waitingForPuzzle && puzzle != null && puzzle.IsSolved)
+        if (waitingForPuzzle && !keySpawnFailed && CanRevealKey())
             RevealKey();
 
         if (messageText != null)
@@ -228,7 +253,9 @@ public class EscapeGameManager : MonoBehaviour
         PlaySound(doorLockedSound, 0.7f);
 
         string msg;
-        if (paperPuzzle != null && paperPuzzle.isActiveAndEnabled && !paperPuzzle.IsSolved)
+        if (useFourPuzzleProgression)
+            msg = "It's locked. " + GetOpeningObjectiveText() + ".";
+        else if (paperPuzzle != null && paperPuzzle.isActiveAndEnabled && !paperPuzzle.IsSolved)
             msg = "It's locked. Find the torn paper note on Floor 2 first.";
         else if (waitingForPuzzle)
             msg = "It's locked. Find and solve the key Post-It in the Cafeteria first.";
@@ -375,7 +402,9 @@ public class EscapeGameManager : MonoBehaviour
                 yield break;
         }
 
-        string wakeHint = (paperPuzzle != null && paperPuzzle.isActiveAndEnabled && !paperPuzzle.IsSolved)
+        string wakeHint = useFourPuzzleProgression
+            ? "F toggles your flashlight. " + GetOpeningObjectiveText() + "."
+            : (paperPuzzle != null && paperPuzzle.isActiveAndEnabled && !paperPuzzle.IsSolved)
             ? "F toggles your flashlight. Find the torn paper note on Floor 2 and press E."
             : (waitingForPuzzle
                 ? "F toggles your flashlight. Find the glowing Post-It in the Cafeteria and press E."
@@ -519,23 +548,106 @@ public class EscapeGameManager : MonoBehaviour
         }
     }
 
-    // Show the key and update the objective once the puzzle is solved
-    public void RevealKey()
+    private static bool IsSolved(PuzzleSystem stage)
     {
-        if (!waitingForPuzzle || puzzle == null || !puzzle.IsSolved || HasKey || IsOver)
+        return stage != null && stage.IsSolved;
+    }
+
+    private bool CanRevealKey()
+    {
+        if (!useFourPuzzleProgression)
+            return IsSolved(puzzle);
+
+        return IsSolved(paperPuzzle) && IsSolved(puzzle) &&
+               IsSolved(hangmanPuzzle) && IsSolved(wordlePuzzle) &&
+               elevatorCodeLock != null && elevatorCodeLock.IsUnlocked;
+    }
+
+    // Enforce the puzzle order even if the player finds a later note early.
+    public string GetProgressionLockMessage(PuzzleSystem stage)
+    {
+        if (!useFourPuzzleProgression)
+            return null;
+
+        if (stage == puzzle && !IsSolved(paperPuzzle))
+            return "Solve the Connect the Dots puzzle first.";
+        if (stage == hangmanPuzzle && (!IsSolved(paperPuzzle) || !IsSolved(puzzle)))
+            return "Solve the cafeteria Word Search first.";
+        if (stage == wordlePuzzle &&
+            (!IsSolved(hangmanPuzzle) || elevatorCodeLock == null || !elevatorCodeLock.IsUnlocked))
+            return "Unlock the elevator first.";
+
+        return null;
+    }
+
+    // Called once per puzzle, before adding the Enter instruction.
+    public void OnProgressionPuzzleSolved(PuzzleSystem stage)
+    {
+        if (!useFourPuzzleProgression || stage == null || IsOver)
             return;
 
-        waitingForPuzzle = false;
+        if (stage == paperPuzzle)
+        {
+            stage.SetSolvedMessage(
+                "<size=150%><b>Puzzle solved!</b></size>\nThe vent is now accessible. Find it in Room 204 to reach the cafeteria.", false);
+            SetObjective("Use the vent to reach the cafeteria");
+        }
+        else if (stage == puzzle)
+        {
+            if (staircaseBlockers != null)
+                staircaseBlockers.SetActive(false);
+
+            stage.SetSolvedMessage(
+                "<size=150%><b>Puzzle solved!</b></size>\nThe staircase is unlocked. Go to Floor 1 and search for the next Post-it.", false);
+            SetObjective("Go downstairs and find the Hangman Post-it");
+        }
+        else if (stage == hangmanPuzzle)
+        {
+            if (elevatorCodeLock != null)
+                elevatorCodeLock.RevealCode();
+            else
+                stage.SetSolvedMessage("Puzzle solved! Elevator code lock is not assigned.", false);
+        }
+        else if (stage == wordlePuzzle)
+        {
+            RevealKey();
+            stage.SetSolvedMessage(
+                !waitingForPuzzle
+                    ? "<size=150%><b>Puzzle solved!</b></size>\nThe key is hidden in another room somewhere in the hospital. Find it and return to the main exit."
+                    : "Puzzle solved! The key could not be placed. Check the game manager setup.",
+                !waitingForPuzzle);
+        }
+    }
+
+    // The final puzzle reveals one key at one of the assigned spawn locations.
+    public void RevealKey()
+    {
+        if (!waitingForPuzzle || !CanRevealKey() || HasKey || IsOver || keySpawnFailed)
+            return;
+
         if (key == null)
         {
             Debug.LogError("Assign the hospital key on EscapeGameManager.", this);
+            keySpawnFailed = true;
             return;
         }
 
-        PlaceKey();
+        bool placed = PlaceKey();
+        if (useFourPuzzleProgression && !placed)
+        {
+            Debug.LogError("Assign at least one active key spawn point.", this);
+            keySpawnFailed = true;
+            return;
+        }
+
+        waitingForPuzzle = false;
         key.gameObject.SetActive(true);
-        SetObjective("Find the key on Floor 1");
-        ShowMessage("The key has appeared downstairs on Floor 1!", 4f);
+        SetObjective(useFourPuzzleProgression
+            ? "Find the key in a room anywhere in the hospital"
+            : "Find the key on Floor 1");
+        ShowMessage(useFourPuzzleProgression
+            ? "The key has appeared somewhere in the hospital!"
+            : "The key has appeared downstairs on Floor 1!", 4f);
     }
 
     private void ResolveProgressionPuzzles()
@@ -570,11 +682,57 @@ public class EscapeGameManager : MonoBehaviour
 
     private string GetOpeningObjectiveText()
     {
+        if (useFourPuzzleProgression)
+        {
+            if (HasKey)
+                return "Escape through the front door";
+            if (!IsSolved(paperPuzzle))
+                return "Find the torn paper note on Floor 2";
+            if (!IsSolved(puzzle))
+                return "Find the cafeteria Word Search Post-it";
+            if (!IsSolved(hangmanPuzzle))
+                return "Find the Hangman Post-it on Floor 1";
+            if (elevatorCodeLock == null || !elevatorCodeLock.IsUnlocked)
+                return "Find the elevator and enter the access code";
+            if (!IsSolved(wordlePuzzle))
+                return "Find the Wordle Post-it in the basement";
+            return "Find the key anywhere in the hospital";
+        }
         if (paperPuzzle != null && paperPuzzle.isActiveAndEnabled && !paperPuzzle.IsSolved)
             return "Find the torn paper note";
         if (waitingForPuzzle)
             return "Find the key Post-It in the Cafeteria";
         return "Find the key to the front door";
+    }
+
+    // The basement scene is loaded later, so its puzzle and spawn points are assigned at runtime.
+    public void RegisterBasement(PuzzleSystem basementPuzzle, Transform basementKeySpawnPoints)
+    {
+        if (!useFourPuzzleProgression)
+            return;
+
+        if (basementPuzzle != null)
+            wordlePuzzle = basementPuzzle;
+        else
+            Debug.LogWarning("Create an active WordlePuzzle object in HospitalBasement.", this);
+
+        var points = new System.Collections.Generic.List<Transform>();
+        if (keySpawnPoints != null)
+            foreach (Transform point in keySpawnPoints)
+                if (point != null && !points.Contains(point))
+                    points.Add(point);
+
+        if (basementKeySpawnPoints != null)
+            foreach (Transform point in basementKeySpawnPoints)
+                if (point != null && !points.Contains(point))
+                    points.Add(point);
+
+        keySpawnPoints = points.ToArray();
+    }
+
+    public void RefreshProgressionObjective()
+    {
+        SetObjective(GetOpeningObjectiveText());
     }
 
     public void SetObjectiveText(string text)
@@ -671,22 +829,77 @@ public class EscapeGameManager : MonoBehaviour
         }
     }
 
-    // Pick one of the preset key locations at random
-    private void PlaceKey()
+    // Pick one of the active preset key locations at random, ignoring missing entries.
+    private bool PlaceKey()
     {
-        if (key == null ||
-            keySpawnPoints == null ||
-            keySpawnPoints.Length == 0)
+        if (key == null || keySpawnPoints == null)
+            return false;
+
+        if (useFourPuzzleProgression)
+            return PlaceRoomKey();
+
+        Transform spot = null;
+        int count = 0;
+        foreach (Transform candidate in keySpawnPoints)
         {
-            return;
+            if (candidate == null || !candidate.gameObject.activeInHierarchy)
+                continue;
+
+            count++;
+            if (Random.Range(0, count) == 0)
+                spot = candidate;
         }
 
-        Transform spot = keySpawnPoints[Random.Range(0, keySpawnPoints.Length)];
+        if (spot == null)
+            return false;
 
-        if (spot != null)
+        key.transform.SetPositionAndRotation(spot.position, spot.rotation);
+        return true;
+    }
+
+    // Every tagged room gets an equal chance, even if some rooms have several hiding spots.
+    private bool PlaceRoomKey()
+    {
+        string excludedRoom = wordlePuzzle != null ? wordlePuzzle.SpawnedRoomId : null;
+        if (string.IsNullOrEmpty(excludedRoom))
         {
-            key.transform.SetPositionAndRotation(spot.position, spot.rotation);
+            Debug.LogError("Wordle spawn points need RoomSpawnPoint room IDs.", this);
+            return false;
         }
+
+        var rooms = new System.Collections.Generic.Dictionary<string,
+            System.Collections.Generic.List<Transform>>();
+
+        foreach (Transform candidate in keySpawnPoints)
+        {
+            if (candidate == null || !candidate.gameObject.activeInHierarchy)
+                continue;
+
+            RoomSpawnPoint room = candidate.GetComponent<RoomSpawnPoint>();
+            if (room == null || string.IsNullOrEmpty(room.RoomId) ||
+                room.RoomId == excludedRoom)
+                continue;
+
+            if (!rooms.TryGetValue(room.RoomId, out var spots))
+            {
+                spots = new System.Collections.Generic.List<Transform>();
+                rooms.Add(room.RoomId, spots);
+            }
+            if (!spots.Contains(candidate))
+                spots.Add(candidate);
+        }
+
+        if (rooms.Count == 0)
+            return false;
+
+        var availableRooms = new System.Collections.Generic.List<string>(rooms.Keys);
+        string selectedRoom = availableRooms[Random.Range(0, availableRooms.Count)];
+        var selectedSpots = rooms[selectedRoom];
+        Transform spot = selectedSpots[Random.Range(0, selectedSpots.Count)];
+
+        key.transform.SetPositionAndRotation(spot.position, spot.rotation);
+        Debug.Log("Key spawned in " + selectedRoom + "; excluded Wordle room: " + excludedRoom, this);
+        return true;
     }
 
     private void HandleOpeningPowerOutage()

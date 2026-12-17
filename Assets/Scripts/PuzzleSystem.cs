@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
+using TMPro;
 
 public class PuzzleSystem : MonoBehaviour
 {
@@ -46,6 +47,8 @@ public class PuzzleSystem : MonoBehaviour
     private GameObject currentPuzzle;
     private bool puzzleOpen;
     private bool puzzleSolved;
+    private bool reviewingSolvedMessage;
+    private int reviewOpenedFrame;
 
     private float previousTimeScale;
     private CursorLockMode previousCursorLock;
@@ -56,6 +59,7 @@ public class PuzzleSystem : MonoBehaviour
 
     public bool IsSolved => puzzleSolved;
     public bool IsOpen => puzzleOpen;
+    public string SpawnedRoomId { get; private set; }
 
     private void Awake()
     {
@@ -83,7 +87,19 @@ public class PuzzleSystem : MonoBehaviour
 
     private void Update()
     {
-        if (puzzleSolved || puzzleOpen || Time.timeScale == 0f)
+        if (puzzleOpen)
+        {
+            if (reviewingSolvedMessage && Time.frameCount > reviewOpenedFrame &&
+                (Input.GetKeyDown(KeyCode.Return) ||
+                 Input.GetKeyDown(KeyCode.KeypadEnter)))
+            {
+                ClosePuzzle();
+            }
+
+            return;
+        }
+
+        if (Time.timeScale == 0f)
             return;
 
         EscapeGameManager gm = EscapeGameManager.Instance;
@@ -128,7 +144,19 @@ public class PuzzleSystem : MonoBehaviour
             return;
         }
 
-        gm.ShowPrompt(interactPrompt);
+        if (!puzzleSolved)
+        {
+            string lockedMessage = gm.GetProgressionLockMessage(this);
+            if (!string.IsNullOrEmpty(lockedMessage))
+            {
+                gm.ShowPrompt(lockedMessage);
+                return;
+            }
+        }
+
+        gm.ShowPrompt(puzzleSolved
+            ? "Press E to review the completed puzzle"
+            : interactPrompt);
 
         if (Input.GetKeyDown(KeyCode.E))
         {
@@ -139,16 +167,24 @@ public class PuzzleSystem : MonoBehaviour
     private void SpawnPostIt()
     {
         List<Transform> availablePoints = new List<Transform>();
+        List<RaycastHit> hangmanWalls = new List<RaycastHit>();
+        puzzlePostIt.SetActive(false);
+        Physics.SyncTransforms();
 
         foreach (Transform point in postItSpawnPoints)
         {
-            if (point.gameObject.activeInHierarchy)
-                availablePoints.Add(point);
+            if (!point.gameObject.activeInHierarchy) continue;
+            if (puzzleType == PuzzleType.Hangman)
+            {
+                if (!TryFindHangmanWall(point, out RaycastHit hit)) continue;
+                hangmanWalls.Add(hit);
+            }
+            availablePoints.Add(point);
         }
 
         if (availablePoints.Count == 0)
         {
-            Debug.LogError("No active Post-it spawn points.", this);
+            Debug.LogError("No valid Post-it spawn points for " + puzzleType + ". Check the spawn markers; Hangman needs a solid wall.", this);
             puzzlePostIt.SetActive(false);
             enabled = false;
             return;
@@ -158,16 +194,20 @@ public class PuzzleSystem : MonoBehaviour
         int randomIndex = Random.Range(0, availablePoints.Count);
 
         Transform selectedPoint = availablePoints[randomIndex];
+        RoomSpawnPoint room = selectedPoint.GetComponent<RoomSpawnPoint>();
+        SpawnedRoomId = room != null ? room.RoomId : null;
 
         // Copy the position and rotation of the spawn point, and snap flush to the wall behind it if present.
         Vector3 spawnPos = selectedPoint.position;
         Quaternion spawnRot = selectedPoint.rotation;
 
-        bool wasActive = puzzlePostIt.activeSelf;
-        if (wasActive)
-            puzzlePostIt.SetActive(false);
-
-        if (Physics.Raycast(
+        if (puzzleType == PuzzleType.Hangman)
+        {
+            RaycastHit hit = hangmanWalls[randomIndex];
+            spawnPos = hit.point + hit.normal * 0.012f;
+            spawnRot = Quaternion.LookRotation(hit.normal, Vector3.up);
+        }
+        else if (Physics.Raycast(
             selectedPoint.position + selectedPoint.forward * 0.3f,
             -selectedPoint.forward,
             out RaycastHit wallHit,
@@ -185,6 +225,20 @@ public class PuzzleSystem : MonoBehaviour
         puzzlePostIt.SetActive(true);
 
         Debug.Log("Post-it spawned at " + selectedPoint.name);
+    }
+
+    // A copied marker without a wall behind it is not a usable Hangman location.
+    public static bool TryFindHangmanWall(Transform point, out RaycastHit hit)
+    {
+        if (!Physics.Raycast(point.position + point.forward * 0.3f,
+            -point.forward, out hit, 1.2f, Physics.DefaultRaycastLayers,
+            QueryTriggerInteraction.Ignore))
+            return false;
+
+        return hit.collider.gameObject.scene == point.gameObject.scene &&
+            hit.collider.name.IndexOf("wall", System.StringComparison.OrdinalIgnoreCase) >= 0 &&
+            Mathf.Abs(hit.normal.y) < 0.2f &&
+            Vector3.Dot(hit.normal, point.forward) > 0.9f;
     }
 
     public void ApplyCollectibleVisual()
@@ -291,9 +345,11 @@ public class PuzzleSystem : MonoBehaviour
 
     private void OpenPuzzle()
     {
-        if (puzzleOpen || puzzleSolved || currentPuzzle == null)
+        if (puzzleOpen || currentPuzzle == null)
             return;
 
+        reviewingSolvedMessage = puzzleSolved;
+        reviewOpenedFrame = Time.frameCount;
         puzzleOpen = true;
 
         // Remember the current gameplay settings.
@@ -320,6 +376,72 @@ public class PuzzleSystem : MonoBehaviour
             puzzleCanvas.sortingOrder = 100;
 
         currentPuzzle.SetActive(true);
+
+        if (reviewingSolvedMessage)
+        {
+            GameObject solvedPopup = FindSolvedPopup();
+
+            if (solvedPopup != null)
+                solvedPopup.SetActive(true);
+            else
+            {
+                Debug.LogWarning("The solved popup is missing.", this);
+                ClosePuzzle();
+            }
+        }
+    }
+
+    private GameObject FindSolvedPopup()
+    {
+        if (currentPuzzle == null)
+            return null;
+
+        foreach (Transform child in currentPuzzle.GetComponentsInChildren<Transform>(true))
+        {
+            if (child.name == "SolvedPopUp" || child.name == "SolvedPopup")
+                return child.gameObject;
+        }
+
+        return null;
+    }
+
+    // Update the existing solved popup without creating another Canvas.
+    public void SetSolvedMessage(string message, bool showKey)
+    {
+        GameObject solvedPopup = FindSolvedPopup();
+        if (solvedPopup == null)
+            return;
+
+        TMP_Text winningText = solvedPopup.GetComponentInChildren<TMP_Text>(true);
+        if (winningText != null)
+            winningText.text = message;
+
+        foreach (Transform child in solvedPopup.GetComponentsInChildren<Transform>(true))
+        {
+            if (child.name == "GoldenKey")
+                child.gameObject.SetActive(showKey);
+        }
+    }
+
+    private void AddContinueHint()
+    {
+        GameObject solvedPopup = FindSolvedPopup();
+        if (solvedPopup == null)
+            return;
+
+        TMP_Text winningText = solvedPopup.GetComponentInChildren<TMP_Text>(true);
+        if (winningText == null)
+            return;
+
+        if (!winningText.text.Contains("Press Enter"))
+        {
+            winningText.text += "\n\n<size=70%>Press Enter to continue</size>";
+        }
+
+        // Fit the longer success message, including the Enter instruction.
+        winningText.fontSizeMin = 16f;
+        winningText.fontSizeMax = Mathf.Max(16f, winningText.fontSize);
+        winningText.enableAutoSizing = true;
     }
 
     private void SuspendScripts<T>() where T : Behaviour
@@ -346,11 +468,13 @@ public class PuzzleSystem : MonoBehaviour
 
         puzzleSolved = true;
 
-        // Remove the Post-it from the wall.
-        puzzlePostIt.SetActive(false);
+        // Keep the Post-it available so the solved message can be reviewed.
 
-        // Notify the hospital game manager.
+        // Notify the game manager once, then add the Enter hint
+        // after any reward-specific message has been set.
         onPuzzleCompleted.Invoke();
+        EscapeGameManager.Instance?.OnProgressionPuzzleSolved(this);
+        AddContinueHint();
 
         Debug.Log("Puzzle completed!");
     }
@@ -379,7 +503,10 @@ public class PuzzleSystem : MonoBehaviour
         Cursor.lockState = previousCursorLock;
         Cursor.visible = previousCursorVisible;
 
-        onPuzzleClosed.Invoke();
+        if (!reviewingSolvedMessage)
+            onPuzzleClosed.Invoke();
+
+        reviewingSolvedMessage = false;
     }
 
     private void OnDisable()

@@ -294,6 +294,9 @@ public class MonsterAI : MonoBehaviour
 
     private void Update()
     {
+        if (Time.timeScale == 0f)
+            return;
+
         if (gm == null) gm = EscapeGameManager.Instance;
         if (player == null) ResolvePlayer();
         if (player == null || !player.gameObject.activeInHierarchy) return;

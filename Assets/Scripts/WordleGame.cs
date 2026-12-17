@@ -43,6 +43,7 @@ public partial class WordleGame : MonoBehaviour
     private bool invalidRow;
     private RoundState state;
     private float transitionTime;
+    private int solvedFrame;
 
     private bool CanType => ready && state == RoundState.Playing;
 
@@ -277,6 +278,7 @@ public partial class WordleGame : MonoBehaviour
         if (correct)
         {
             state = RoundState.Won;
+            solvedFrame = Time.frameCount;
 
             // Play the puzzle completion sound.
             audioManager?.PlayPuzzleCompleted();
@@ -286,6 +288,7 @@ public partial class WordleGame : MonoBehaviour
             solvedPopUp.SetActive(true);
 
             onSolved.Invoke();
+            LayoutSolvedPopup();
         }
 
         // Player failed all six attempts.
@@ -317,6 +320,58 @@ public partial class WordleGame : MonoBehaviour
             letters[currentRow, column].color =
                 color == Color.white ? Color.black : Color.white;
         }
+    }
+
+    // Leave the key sprite and success text in separate areas. The game manager
+    // supplies the reward-specific message before this layout is applied.
+    private void LayoutSolvedPopup()
+    {
+        if (solvedPopUp == null) return;
+
+        RectTransform popup = solvedPopUp.GetComponent<RectTransform>();
+        if (popup == null) return;
+
+        popup.anchorMin = popup.anchorMax = new Vector2(0.5f, 0.5f);
+        popup.pivot = new Vector2(0.5f, 0.5f);
+        popup.anchoredPosition = Vector2.zero;
+        popup.sizeDelta = new Vector2(880f, 450f);
+        popup.localScale = Vector3.one;
+        popup.SetAsLastSibling();
+
+        Transform keyObject = popup.Find("GoldenKey");
+        RectTransform key = keyObject as RectTransform;
+        bool hasKey = key != null && key.gameObject.activeSelf;
+        if (hasKey)
+        {
+            key.anchorMin = key.anchorMax = new Vector2(0.5f, 1f);
+            key.pivot = new Vector2(0.5f, 0.5f);
+            key.sizeDelta = new Vector2(170f, 76f);
+            key.anchoredPosition = new Vector2(0f, -62f);
+
+            Image keyImage = key.GetComponent<Image>();
+            if (keyImage != null) keyImage.preserveAspect = true;
+        }
+
+        Transform textObject = popup.Find("WinningText");
+        TMP_Text text = textObject != null ? textObject.GetComponent<TMP_Text>() : null;
+        if (text == null) return;
+
+        // Stretch within the card with left/right padding and a reserved icon slot.
+        RectTransform textRect = text.rectTransform;
+        textRect.anchorMin = Vector2.zero;
+        textRect.anchorMax = Vector2.one;
+        textRect.offsetMin = new Vector2(40f, 28f);
+        textRect.offsetMax = new Vector2(-40f, hasKey ? -120f : -28f);
+        text.margin = Vector4.zero;
+        text.alignment = TextAlignmentOptions.Center;
+        text.enableAutoSizing = true;
+        text.fontSizeMin = 22f;
+        text.fontSizeMax = 35f;
+
+        // Keep the instruction as a separate line, including in a standalone
+        // Wordle HUD that does not have the hospital PuzzleSystem.
+        if (!text.text.Contains("Press Enter"))
+            text.text += "\n\n<size=70%>Press Enter to continue</size>";
     }
 
     private void ScoreRow(string target)
@@ -368,15 +423,17 @@ public partial class WordleGame : MonoBehaviour
 
     private void Update()
     {
-        if (!ready || Time.unscaledTime < transitionTime)
+        if (!ready)
             return;
 
-        if (state == RoundState.Lost)
+        if (state == RoundState.Lost && Time.unscaledTime >= transitionTime)
         {
             // Restart with a different word after two seconds.
             StartRound();
         }
-        else if (state == RoundState.Won)
+        else if (state == RoundState.Won && Time.frameCount > solvedFrame &&
+                 (Input.GetKeyDown(KeyCode.Return) ||
+                  Input.GetKeyDown(KeyCode.KeypadEnter)))
         {
             state = RoundState.Closed;
 

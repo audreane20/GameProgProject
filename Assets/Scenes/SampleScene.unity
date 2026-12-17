@@ -3279,7 +3279,6 @@ GameObject:
   m_Component:
   - component: {fileID: 1994436666}
   - component: {fileID: 1994436665}
-  - component: {fileID: 1994436664}
   m_Layer: 0
   m_Name: StaminaPlayerTest
   m_TagString: Untagged
@@ -3287,18 +3286,6 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &1994436664
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1994436663}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: ce7d71eba4540b94fa6e7bce95c87686, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::StaminaTestInput
 --- !u!114 &1994436665
 MonoBehaviour:
   m_ObjectHideFlags: 0

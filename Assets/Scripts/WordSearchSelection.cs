@@ -197,7 +197,11 @@ public partial class WordSearchBoard :
 
         onSolved.Invoke();
 
-        yield return new WaitForSecondsRealtime(2f);
+        // Let the player read the success message at their own pace.
+        yield return null;
+        yield return new WaitUntil(() =>
+            Input.GetKeyDown(KeyCode.Return) ||
+            Input.GetKeyDown(KeyCode.KeypadEnter));
 
         if (solvedPopUp != null)
             solvedPopUp.SetActive(false);

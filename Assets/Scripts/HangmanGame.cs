@@ -336,7 +336,11 @@ public class HangmanGame : MonoBehaviour
 
             onSolved.Invoke();
 
-            yield return new WaitForSecondsRealtime(2f);
+            // Let the player read the success message at their own pace.
+            yield return null;
+            yield return new WaitUntil(() =>
+                Input.GetKeyDown(KeyCode.Return) ||
+                Input.GetKeyDown(KeyCode.KeypadEnter));
 
             solvedPopUp.SetActive(false);
 

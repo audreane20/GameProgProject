@@ -48,6 +48,8 @@ public class ChildPlayerController : MonoBehaviour
     private float pitch;
     private float lastGroundedTime = -10f;
     private Vector3 spawnPoint;
+    private Quaternion recoveryRotation;
+    private bool elevatorCheckpoint;
     private float standHeight;
     private float standCameraHeight;
     private float crouchAmount;
@@ -111,8 +113,16 @@ public class ChildPlayerController : MonoBehaviour
         UpdateCrouch(paused);
         Move(paused);
 
-        if (transform.position.y < fallResetHeight)
+        // Falling out of a newly loaded floor must not send the player back to
+        // the original hospital while the game thinks they are in the basement.
+        if (transform.position.y < (elevatorCheckpoint
+            ? Mathf.Max(fallResetHeight, spawnPoint.y - 4f) : fallResetHeight))
+        {
+            if (elevatorCheckpoint) Debug.LogWarning("Player fell below floor; recovering at " + spawnPoint);
             Teleport(spawnPoint);
+            if (elevatorCheckpoint)
+                transform.rotation = recoveryRotation;
+        }
     }
 
     private void Look()
@@ -295,12 +305,29 @@ public class ChildPlayerController : MonoBehaviour
         Debug.Log($"{name}: nothing under the start point, spawned on '{best.name}' instead. Move the ChildPlayer in the scene to choose a spawn spot.", this);
     }
 
+    public void TeleportForElevator(Vector3 position, Quaternion rotation)
+    {
+        // Use the same teleport helper as the initial spawn to reset movement.
+        Teleport(position);
+        transform.rotation = rotation;
+        pitch = 0f;
+        if (cameraPivot != null)
+            cameraPivot.localRotation = Quaternion.identity;
+        Physics.SyncTransforms();
+        spawnPoint = position;
+        recoveryRotation = rotation;
+        elevatorCheckpoint = true;
+    }
+
     private void Teleport(Vector3 position)
     {
         controller.enabled = false;
         transform.position = position;
         horizontalVelocity = Vector3.zero;
         verticalVelocity = 0f;
+        lastGroundedTime = -10f;
+        Physics.SyncTransforms();
         controller.enabled = true;
+        Physics.SyncTransforms();
     }
 }
