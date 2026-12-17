@@ -94,7 +94,7 @@ public class PlayerStamina : MonoBehaviour
 
     private void UpdateHUD()
     {
-        // Read the gameplay value and display it on the slider
+        // Read the gameplay value and show it on the slider
         staminaBar.value = currentStamina;
 
         // Calculate 25 percent of maximum stamina
