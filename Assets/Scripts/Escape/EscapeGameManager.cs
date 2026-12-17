@@ -52,6 +52,14 @@ public class EscapeGameManager : MonoBehaviour
     [SerializeField] private bool givePlayerFlashlight = true;
 
     [Header("Caught by the monster")]
+
+    [SerializeField] private Sprite deathBackground;
+
+
+
+
+
+
     [SerializeField]
     private string[] caughtQuotes =
     {
@@ -807,6 +815,12 @@ public class EscapeGameManager : MonoBehaviour
         }
 
         SetFade(1f);
+
+        if (fadeImage != null && deathBackground != null)
+        {
+            fadeImage.sprite = deathBackground;
+            fadeImage.color = Color.white;
+        }
 
         if (messageText != null && caughtQuotes != null && caughtQuotes.Length > 0)
         {

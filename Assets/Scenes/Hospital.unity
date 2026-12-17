@@ -175067,6 +175067,7 @@ MonoBehaviour:
   - {fileID: 8300000, guid: bb472871ac6e0d04eb648add08cdf71b, type: 3}
   scarySoundInterval: {x: 18, y: 40}
   givePlayerFlashlight: 1
+  deathBackground: {fileID: 21300000, guid: 830f75e4f61210c45b60d1367869ea7e, type: 3}
   caughtQuotes:
   - You can't stop now...
   - It saw you move.
