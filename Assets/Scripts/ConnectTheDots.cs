@@ -122,7 +122,11 @@ public class ConnectTheDots : MonoBehaviour,
         solvedPopup.SetActive(true);
         onSolved.Invoke();
 
-        yield return new WaitForSecondsRealtime(popupDuration);
+        // Let the player read the success message at their own pace.
+        yield return null;
+        yield return new WaitUntil(() =>
+            Input.GetKeyDown(KeyCode.Return) ||
+            Input.GetKeyDown(KeyCode.KeypadEnter));
 
         solvedPopup.SetActive(false);
         gameObject.SetActive(false);

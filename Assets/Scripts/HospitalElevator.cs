@@ -88,6 +88,7 @@ public class HospitalElevator : MonoBehaviour
     private static readonly Color BtnCurrentFloorEmission = new Color(0.16f, 0.55f, 0.32f, 1f);
 
     private readonly List<ElevatorControlTrigger> exteriorTriggers = new List<ElevatorControlTrigger>();
+    private HospitalBasementTravel basementTravel;
 
     private int currentFloor = 1;
     private int targetFloor = 1;
@@ -137,8 +138,12 @@ public class HospitalElevator : MonoBehaviour
     {
         propBlock = new MaterialPropertyBlock();
 
-        currentFloor = Mathf.Clamp(startingFloor, 1, 2);
+        basementTravel = GetComponent<HospitalBasementTravel>();
+        currentFloor = basementTravel != null ? 1 : Mathf.Clamp(startingFloor, 1, 2);
         targetFloor = currentFloor;
+
+        if (basementTravel != null)
+            ConfigureBasementPanel(cabTransform);
 
         if (cabTransform != null)
         {
@@ -417,6 +422,13 @@ public class HospitalElevator : MonoBehaviour
 
         if (IsPlayerInsideCab(player))
         {
+            ElevatorCodeLock codeLock = GetComponent<ElevatorCodeLock>();
+            if (codeLock != null && !codeLock.IsUnlocked)
+            {
+                ShowInteractionPrompt("Elevator locked. Use the access panel.");
+                return;
+            }
+
             HandleInteriorInteraction();
             return;
         }
@@ -426,6 +438,12 @@ public class HospitalElevator : MonoBehaviour
 
     private void HandleInteriorInteraction()
     {
+        if (basementTravel != null)
+        {
+            HandleBasementInteriorInteraction();
+            return;
+        }
+
         int aimedControl = GetAimedInteriorButton();
 
         if (aimedControl == 1)
@@ -480,6 +498,76 @@ public class HospitalElevator : MonoBehaviour
             RequestFloor(currentFloor == 1 ? 2 : 1);
     }
 
+    private void HandleBasementInteriorInteraction()
+    {
+        if (basementTravel.IsTraveling)
+            return;
+
+        int aimed = GetAimedInteriorButton();
+        if (aimed == 1)
+            ShowInteractionPrompt("Press E to open doors (1F)");
+        else if (aimed == 3)
+            ShowInteractionPrompt("Press E to open or close doors");
+        else
+            ShowInteractionPrompt("Press E or B to go to the basement");
+
+        if (Input.GetKeyDown(KeyCode.B) || Input.GetKeyDown(KeyCode.Alpha2) ||
+            Input.GetKeyDown(KeyCode.Keypad2))
+            RequestFloor(2);
+        else if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1))
+            RequestFloor(1);
+        else if (Input.GetKeyDown(interactKey))
+        {
+            if (aimed == 1) RequestFloor(1);
+            else if (aimed == 3) ToggleDoors();
+            else RequestFloor(2);
+        }
+    }
+
+    // Move the complete controls (including their colliders) rather than just changing labels.
+    public static void ConfigureBasementPanel(Transform cab)
+    {
+        Transform panel = cab != null ? cab.Find("Cab_ControlPanel") : null;
+        if (panel == null) return;
+
+        SwapVerticalOrder(panel.Find("CabButton_1F"), panel.Find("CabButton_2F"));
+        Transform labelOne = panel.Find("Label1");
+        Transform labelB = panel.Find("Label2");
+        SwapVerticalOrder(labelOne, labelB);
+        if (labelOne != null && labelOne.TryGetComponent(out TMP_Text one)) one.text = "1";
+        if (labelB != null && labelB.TryGetComponent(out TMP_Text basement)) basement.text = "B";
+    }
+
+    private static void SwapVerticalOrder(Transform firstFloor, Transform basement)
+    {
+        if (firstFloor == null || basement == null ||
+            firstFloor.localPosition.y >= basement.localPosition.y) return;
+        Vector3 previous = firstFloor.localPosition;
+        firstFloor.localPosition = basement.localPosition;
+        basement.localPosition = previous;
+    }
+
+    public Vector3 SceneArrivalPosition =>
+        cabTransform != null ? cabTransform.TransformPoint(new Vector3(0f, 0.05f, 0f)) : transform.position;
+
+    public Quaternion SceneArrivalRotation => Quaternion.LookRotation(-transform.forward, Vector3.up);
+
+    // Used during a black-screen scene transfer; no vertical cab motion is required.
+    public void SetSceneTransferDoors(bool open)
+    {
+        currentFloor = 1;
+        targetFloor = 1;
+        queuedFloor = 0;
+        travelState = TravelState.Idle;
+        StopMotorSound();
+        doorProgress = open ? 1f : 0f;
+        ApplyDoorPositions(doorProgress);
+        doorState = open ? DoorState.Open : DoorState.Closed;
+        doorOpenTimer = autoCloseDelay;
+        RefreshDisplays();
+        RefreshButtonVisuals();
+    }
+
     private void HandleExteriorInteraction(Transform player)
     {
         ElevatorControlTrigger best = null;
@@ -488,7 +576,8 @@ public class HospitalElevator : MonoBehaviour
         for (int i = 0; i < exteriorTriggers.Count; i++)
         {
             ElevatorControlTrigger trig = exteriorTriggers[i];
-            if (trig == null || !trig.isActiveAndEnabled)
+            if (trig == null || !trig.isActiveAndEnabled ||
+                (basementTravel != null && trig.FloorNumber != 1))
                 continue;
 
             float d = trig.GetDistanceIfUsable(player);
@@ -503,6 +592,19 @@ public class HospitalElevator : MonoBehaviour
             return;
 
         int floor = best.FloorNumber;
+
+        ElevatorCodeLock codeLock = GetComponent<ElevatorCodeLock>();
+
+        if (codeLock != null && !codeLock.IsUnlocked)
+        {
+            if (floor == 1)
+                codeLock.HandleLockedPanel();
+            else
+                ShowInteractionPrompt("Elevator locked");
+
+            return;
+        }
+
         bool dockedHere = travelState == TravelState.Idle && currentFloor == floor;
 
         if (dockedHere)
@@ -560,6 +662,17 @@ public class HospitalElevator : MonoBehaviour
 
     public void RequestFloor(int floor)
     {
+        ElevatorCodeLock codeLock = GetComponent<ElevatorCodeLock>();
+        if (codeLock != null && !codeLock.IsUnlocked)
+            return;
+
+        if (basementTravel != null && floor == 2)
+        {
+            if (IsPlayerInsideCab(ResolvePlayer()))
+                basementTravel.TravelToBasement();
+            return;
+        }
+
         floor = Mathf.Clamp(floor, 1, 2);
         PlaySfx(runtimeButton, 0.55f);
 
@@ -598,6 +711,10 @@ public class HospitalElevator : MonoBehaviour
 
     public void ToggleDoors()
     {
+        ElevatorCodeLock codeLock = GetComponent<ElevatorCodeLock>();
+        if (codeLock != null && !codeLock.IsUnlocked)
+            return;
+
         if (travelState != TravelState.Idle)
             return;
 
