@@ -143,6 +143,14 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::HeartbeatController
   heartbeatSource: {fileID: 3926717287019866296}
-  targetPitch: 1.5
-  pitchChangeSpeed: 0.03
-  startDelay: 3
+  playerStamina: {fileID: 0}
+  breathingClip: {fileID: 8300000, guid: de9161184fc58d945a4369caf6034546, type: 3}
+  restingPitch: 0.8
+  exhaustedPitch: 1.5
+  restingVolume: 0.15
+  exhaustedVolume: 0.6
+  changeSpeed: 2
+  breathingThreshold: 0.25
+  breathingRecoveryThreshold: 0.35
+  breathingVolume: 0.7
+  silenceWhenInactive: 1
