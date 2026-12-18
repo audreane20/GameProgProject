@@ -12,8 +12,14 @@ EditorBuildSettings:
     path: Assets/Scenes/HospitalEscape.unity
     guid: 704035a7da88cab459ba14724377facc
   - enabled: 0
+    path: Assets/Scenes/HospitalRoomTest.unity
+    guid: b8108a910e907924c8e0a40c80073cc8
+  - enabled: 1
     path: Assets/Scenes/SampleScene.unity
     guid: 99c9720ab356a0642a771bea13969a05
+  - enabled: 1
+    path: Assets/Scenes/HospitalBasement.unity
+    guid: a0d63a7e09638d64eaae15bb6d74495e
   - enabled: 1
     path: Assets/Scenes/EndingScene.unity
     guid: d4c764d46f91e974a8bcc7947a88ac22
