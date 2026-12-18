@@ -88,6 +88,8 @@ public class EscapeGameManager : MonoBehaviour
     public bool CanInteractWithPuzzle => !openingInProgress && !externalPaused && !IsOver;
 
     private TextMeshProUGUI objectiveText;
+
+    private TextMeshProUGUI viewHintText;
     private TextMeshProUGUI promptText;
     private TextMeshProUGUI messageText;
 
@@ -974,7 +976,10 @@ public class EscapeGameManager : MonoBehaviour
             var movement = Player.GetComponent<ChildPlayerController>();
 
             if (movement != null)
+            {
+                movement.RememberViewForRetry();
                 movement.enabled = false;
+            }
 
             var steps = Player.GetComponent<ChildFootsteps>();
 
@@ -1123,6 +1128,19 @@ public class EscapeGameManager : MonoBehaviour
 
         objectiveText.color = new Color(0.85f, 0.85f, 0.8f, 0.9f);
 
+        viewHintText = MakeText(
+            canvas.transform,
+            "ViewHint",
+            new Vector2(1f, 1f),
+            new Vector2(-40f, -100f),
+            34,
+            TextAlignmentOptions.TopRight,
+            new Vector2(600f, 80f)
+        );
+
+        viewHintText.color = objectiveText.color;
+        viewHintText.text = "Press V to change the view";
+
         promptText = MakeText(canvas.transform, "Prompt", new Vector2(0.5f, 0f), new Vector2(0f, 160f), 36,TextAlignmentOptions.Center, new Vector2(1400f, 80f));
 
         messageText = MakeText(canvas.transform, "Message", new Vector2(0.5f, 0.5f), new Vector2(0f, -180f), 40, TextAlignmentOptions.Center, new Vector2(1600f, 140f));
@@ -1177,7 +1195,16 @@ public class EscapeGameManager : MonoBehaviour
     {
         if (objectiveText != null)
         {
-            objectiveText.text = string.IsNullOrEmpty(text) ? "" : "Objective: " + text;
+            objectiveText.text = string.IsNullOrEmpty(text)
+                ? ""
+                : "Objective: " + text;
+        }
+
+        if (viewHintText != null)
+        {
+            viewHintText.gameObject.SetActive(
+                !string.IsNullOrEmpty(text)
+            );
         }
     }
 

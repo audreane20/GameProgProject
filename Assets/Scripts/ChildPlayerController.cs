@@ -63,6 +63,20 @@ public class ChildPlayerController : MonoBehaviour
     public bool IsCrouching { get; private set; }
     public float CrouchAmount => crouchAmount;
     public bool IsThirdPerson { get; private set; }
+
+    private static bool? retryView;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetRetryView()
+    {
+        retryView = null;
+    }
+
+    public void RememberViewForRetry()
+    {
+        retryView = IsThirdPerson;
+    }
+
     public bool IsGroundedStable => Time.time - lastGroundedTime < 0.15f;
 
     private void Start()
@@ -77,7 +91,8 @@ public class ChildPlayerController : MonoBehaviour
             standCameraForward = cameraPivot.localPosition.z;
             cameraBase = cameraPivot.localPosition;
         }
-        IsThirdPerson = startInThirdPerson;
+        IsThirdPerson = retryView ?? startInThirdPerson;
+        retryView = null;
         if (bodyVisual == null)
             bodyVisual = transform.Find("Body");
 
